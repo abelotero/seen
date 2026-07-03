@@ -7,6 +7,7 @@ export type Taxon = {
   taxon_id: string | number;
   common_name_es: string | null;
   common_name_en: string | null;
+  scientific_name: string | null;
   subcategory_es: string | null;
   difficulty_label_es: string | null;
   seen_score: number | null;
