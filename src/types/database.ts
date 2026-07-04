@@ -11,6 +11,15 @@ export type Taxon = {
   subcategory_es: string | null;
   difficulty_label_es: string | null;
   seen_score: number | null;
+  seen_category_es?: string | null;
+};
+
+export type Alias = {
+  alias_id: string | number;
+  alias: string | null;
+  language: string | null;
+  alias_type: string | null;
+  taxon_id: string | number | null;
 };
 
 export type WildlifeCollection = {

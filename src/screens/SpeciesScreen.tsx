@@ -10,12 +10,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { supabase } from "../lib/supabase";
-import { Taxon } from "../types/database";
+import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
+import { Alias, Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
 export function SpeciesScreen() {
   const [taxa, setTaxa] = useState<Taxon[]>([]);
+  const [aliases, setAliases] = useState<Alias[]>([]);
   const [query, setQuery] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -30,17 +31,13 @@ export function SpeciesScreen() {
 
     setErrorMessage(null);
 
-    const { data, error } = await supabase
-      .from("taxa")
-      .select(
-        "taxon_id, common_name_es, common_name_en, subcategory_es, difficulty_label_es, seen_score"
-      )
-      .order("common_name_es", { ascending: true });
+    const { data, error } = await fetchTaxaSearchData(showRefresh);
 
-    if (error) {
-      setErrorMessage(error.message);
+    if (error || !data) {
+      setErrorMessage(error?.message ?? "No se pudieron cargar las especies.");
     } else {
-      setTaxa((data ?? []) as Taxon[]);
+      setTaxa(data.taxa);
+      setAliases(data.aliases);
     }
 
     setIsLoading(false);
@@ -52,24 +49,16 @@ export function SpeciesScreen() {
   }, [fetchTaxa]);
 
   const filteredTaxa = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-
-    if (!normalizedQuery) {
+    if (!query.trim()) {
       return taxa;
     }
 
-    return taxa.filter((taxon) => {
-      const values = [
-        taxon.common_name_es,
-        taxon.subcategory_es,
-        taxon.difficulty_label_es
-      ];
-
-      return values.some((value) =>
-        value?.toLowerCase().includes(normalizedQuery)
-      );
+    return searchTaxaLocally({
+      aliases,
+      query,
+      taxa
     });
-  }, [query, taxa]);
+  }, [aliases, query, taxa]);
 
   return (
     <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>

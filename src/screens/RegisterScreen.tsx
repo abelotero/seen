@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
 import { Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -42,28 +43,23 @@ export function RegisterScreen() {
     setIsSearching(true);
     setErrorMessage(null);
 
-    const filter = [
-      `common_name_es.ilike.%${safeTerm}%`,
-      `common_name_en.ilike.%${safeTerm}%`,
-      `scientific_name.ilike.%${safeTerm}%`,
-      `subcategory_es.ilike.%${safeTerm}%`
-    ].join(",");
+    const { data, error } = await fetchTaxaSearchData();
 
-    const { data, error } = await supabase
-      .from("taxa")
-      .select(
-        "taxon_id, common_name_es, common_name_en, scientific_name, subcategory_es, difficulty_label_es, seen_score"
-      )
-      .or(filter)
-      .order("common_name_es", { ascending: true })
-      .limit(20);
-
-    if (error) {
-      setErrorMessage(error.message);
+    if (error || !data) {
+      setErrorMessage(error?.message ?? "No se pudo buscar especies.");
       setResults([]);
-    } else {
-      setResults((data ?? []) as Taxon[]);
+      setIsSearching(false);
+      return;
     }
+
+    setResults(
+      searchTaxaLocally({
+        aliases: data.aliases,
+        limit: 24,
+        query: safeTerm,
+        taxa: data.taxa
+      })
+    );
 
     setIsSearching(false);
   }, []);
