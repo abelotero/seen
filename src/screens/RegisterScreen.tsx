@@ -1,3 +1,4 @@
+import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -12,12 +13,23 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
+import { RootTabParamList } from "../navigation/AppNavigator";
 import { Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function RegisterScreen() {
+type Props = BottomTabScreenProps<RootTabParamList, "Register">;
+
+type SavedEncounter = {
+  country: string;
+  dateSeen: string;
+  isNewSpecies: boolean;
+  locationName: string;
+  taxon: Taxon;
+};
+
+export function RegisterScreen({ navigation }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Taxon[]>([]);
   const [selectedTaxon, setSelectedTaxon] = useState<Taxon | null>(null);
@@ -27,7 +39,9 @@ export function RegisterScreen() {
   const [isSearching, setIsSearching] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [savedEncounter, setSavedEncounter] = useState<SavedEncounter | null>(
+    null
+  );
 
   const normalizedQuery = useMemo(() => query.trim(), [query]);
 
@@ -74,7 +88,16 @@ export function RegisterScreen() {
 
   function handleSelectTaxon(taxon: Taxon) {
     setSelectedTaxon(taxon);
-    setSuccessMessage(null);
+    setQuery("");
+    setResults([]);
+    setSavedEncounter(null);
+    setErrorMessage(null);
+  }
+
+  function handleChangeTaxon() {
+    setSelectedTaxon(null);
+    setQuery("");
+    setResults([]);
     setErrorMessage(null);
   }
 
@@ -87,9 +110,19 @@ export function RegisterScreen() {
     setDateSeen(today());
   }
 
+  function handleRegisterAnother() {
+    resetForm();
+    setErrorMessage(null);
+    setSavedEncounter(null);
+  }
+
+  function handleViewMap() {
+    navigation.navigate("Map");
+  }
+
   async function handleSave() {
     setErrorMessage(null);
-    setSuccessMessage(null);
+    setSavedEncounter(null);
 
     if (!selectedTaxon) {
       setErrorMessage("Selecciona una especie.");
@@ -119,24 +152,48 @@ export function RegisterScreen() {
       return;
     }
 
+    const trimmedLocationName = locationName.trim();
+    const trimmedCountry = country.trim();
+    const trimmedDateSeen = dateSeen.trim();
+
     const payload = {
-      country: country.trim(),
-      date_seen: dateSeen.trim(),
+      country: trimmedCountry,
+      date_seen: trimmedDateSeen,
       encounter_type: "wild",
       latitude: null,
-      location_name: locationName.trim(),
+      location_name: trimmedLocationName,
       longitude: null,
       place_id: null,
       taxon_id: selectedTaxon.taxon_id,
       user_id: user.id
     };
 
+    const { data: previousEncounters, error: previousError } = await supabase
+      .from("encounters")
+      .select("taxon_id")
+      .eq("user_id", user.id)
+      .eq("taxon_id", selectedTaxon.taxon_id)
+      .limit(1);
+
+    if (previousError) {
+      setErrorMessage(previousError.message);
+      setIsSaving(false);
+      return;
+    }
+
+    const isNewSpecies = (previousEncounters ?? []).length === 0;
     const { error } = await supabase.from("encounters").insert(payload);
 
     if (error) {
       setErrorMessage(error.message);
     } else {
-      setSuccessMessage("Avistamiento registrado");
+      setSavedEncounter({
+        country: trimmedCountry,
+        dateSeen: trimmedDateSeen,
+        isNewSpecies,
+        locationName: trimmedLocationName,
+        taxon: selectedTaxon
+      });
       resetForm();
     }
 
@@ -151,47 +208,56 @@ export function RegisterScreen() {
       >
         <Text style={sharedStyles.title}>Registrar avistamiento</Text>
 
-        <View style={styles.field}>
-          <TextInput
-            autoCapitalize="none"
-            onChangeText={setQuery}
-            placeholder="Buscar especie"
-            placeholderTextColor={colors.muted}
-            style={styles.input}
-            value={query}
+        {savedEncounter ? (
+          <SuccessCard
+            encounter={savedEncounter}
+            onRegisterAnother={handleRegisterAnother}
+            onViewMap={handleViewMap}
           />
-          {isSearching ? <ActivityIndicator color={colors.accent} /> : null}
-        </View>
+        ) : (
+          <>
+        {!selectedTaxon ? (
+          <>
+            <View style={styles.field}>
+              <TextInput
+                autoCapitalize="none"
+                onChangeText={setQuery}
+                placeholder="Buscar especie"
+                placeholderTextColor={colors.muted}
+                style={styles.input}
+                value={query}
+              />
+              {isSearching ? <ActivityIndicator color={colors.accent} /> : null}
+            </View>
 
-        {results.length > 0 ? (
-          <View style={styles.results}>
-            {results.map((taxon) => (
-              <Pressable
-                accessibilityRole="button"
-                key={String(taxon.taxon_id)}
-                onPress={() => handleSelectTaxon(taxon)}
-                style={({ pressed }) => [
-                  sharedStyles.card,
-                  selectedTaxon?.taxon_id === taxon.taxon_id
-                    ? styles.selectedCard
-                    : undefined,
-                  pressed ? styles.pressed : undefined
-                ]}
-              >
-                <Text style={styles.name}>
-                  {taxon.common_name_es ?? "Especie sin nombre"}
-                </Text>
-                <Text style={sharedStyles.hint}>
-                  {[taxon.subcategory_es, taxon.difficulty_label_es]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
-                <Text style={styles.score}>
-                  Seen Score: +{taxon.seen_score ?? 0}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+            {results.length > 0 ? (
+              <View style={styles.results}>
+                {results.map((taxon) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    key={String(taxon.taxon_id)}
+                    onPress={() => handleSelectTaxon(taxon)}
+                    style={({ pressed }) => [
+                      sharedStyles.card,
+                      pressed ? styles.pressed : undefined
+                    ]}
+                  >
+                    <Text style={styles.name}>
+                      {taxon.common_name_es ?? "Especie sin nombre"}
+                    </Text>
+                    <Text style={sharedStyles.hint}>
+                      {[taxon.subcategory_es, taxon.difficulty_label_es]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                    <Text style={styles.score}>
+                      Seen Score: +{taxon.seen_score ?? 0}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </>
         ) : null}
 
         {selectedTaxon ? (
@@ -205,6 +271,20 @@ export function RegisterScreen() {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
+            <Text style={styles.score}>
+              Seen Score: +{selectedTaxon.seen_score ?? 0}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleChangeTaxon}
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                styles.changeButton,
+                pressed ? styles.pressed : undefined
+              ]}
+            >
+              <Text style={styles.secondaryButtonText}>Cambiar especie</Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -250,8 +330,6 @@ export function RegisterScreen() {
           </Text>
         ) : null}
 
-        {successMessage ? <Text style={styles.success}>{successMessage}</Text> : null}
-
         <Pressable
           accessibilityRole="button"
           disabled={isSaving}
@@ -267,12 +345,93 @@ export function RegisterScreen() {
             <Text style={styles.primaryButtonText}>Guardar avistamiento</Text>
           )}
         </Pressable>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
+function SuccessCard({
+  encounter,
+  onRegisterAnother,
+  onViewMap
+}: {
+  encounter: SavedEncounter;
+  onRegisterAnother: () => void;
+  onViewMap: () => void;
+}) {
+  const taxonMeta = [
+    encounter.taxon.subcategory_es,
+    encounter.taxon.difficulty_label_es
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const place = [encounter.locationName, encounter.country]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <View style={[sharedStyles.card, styles.successCard]}>
+      <Text style={styles.successTitle}>Avistamiento registrado</Text>
+      <View style={styles.successDetailGroup}>
+        <Text style={styles.statusLabel}>
+          {encounter.isNewSpecies ? "Nueva especie" : "Nuevo avistamiento"}
+        </Text>
+        {encounter.isNewSpecies ? (
+          <Text style={styles.score}>
+            +{encounter.taxon.seen_score ?? 0} Seen Score
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={styles.successDetailGroup}>
+        <Text style={styles.name}>
+          {encounter.taxon.common_name_es ?? "Especie sin nombre"}
+        </Text>
+        {taxonMeta ? <Text style={sharedStyles.hint}>{taxonMeta}</Text> : null}
+        <Text style={styles.detail}>{place}</Text>
+        <Text style={sharedStyles.hint}>{encounter.dateSeen}</Text>
+      </View>
+
+      <View style={styles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onViewMap}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            pressed ? styles.pressed : undefined
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>Ver en el mapa</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onRegisterAnother}
+          style={({ pressed }) => [
+            styles.secondaryButton,
+            pressed ? styles.pressed : undefined
+          ]}
+        >
+          <Text style={styles.secondaryButtonText}>Registrar otro</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  actions: {
+    gap: 10
+  },
+  detail: {
+    color: colors.text,
+    fontSize: 15,
+    lineHeight: 21
+  },
+  changeButton: {
+    marginTop: 8
+  },
   field: {
     gap: 8
   },
@@ -326,17 +485,39 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     textTransform: "uppercase"
   },
-  selectedCard: {
-    borderColor: colors.accent,
-    borderWidth: 2
-  },
   selectedSummary: {
     gap: 6
   },
-  success: {
+  secondaryButton: {
+    alignItems: "center",
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 50,
+    paddingHorizontal: 18
+  },
+  secondaryButtonText: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "700"
+  },
+  statusLabel: {
     color: colors.accent,
     fontSize: 15,
     fontWeight: "700",
     lineHeight: 21
+  },
+  successCard: {
+    gap: 18
+  },
+  successDetailGroup: {
+    gap: 6
+  },
+  successTitle: {
+    color: colors.text,
+    fontSize: 24,
+    fontWeight: "700",
+    lineHeight: 30
   }
 });
