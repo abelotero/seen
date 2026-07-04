@@ -22,6 +22,26 @@ export type WildlifeCollection = {
   type: string | null;
 };
 
+export type EncounterWithTaxon = {
+  encounter_id?: string | number;
+  user_id: string;
+  taxon_id: string | number;
+  location_name: string | null;
+  country: string | null;
+  date_seen: string | null;
+  created_at?: string | null;
+  taxa:
+    | Pick<
+        Taxon,
+        "taxon_id" | "common_name_es" | "subcategory_es" | "difficulty_label_es"
+      >
+    | Pick<
+        Taxon,
+        "taxon_id" | "common_name_es" | "subcategory_es" | "difficulty_label_es"
+      >[]
+    | null;
+};
+
 export type ProfileStats = {
   species_seen: number;
   countries_seen: number;
