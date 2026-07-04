@@ -21,9 +21,9 @@ export const sharedStyles = StyleSheet.create({
     flex: 1
   },
   content: {
-    gap: 16,
-    padding: 20,
-    paddingBottom: 32
+    gap: 14,
+    padding: 16,
+    paddingBottom: 28
   },
   card: {
     backgroundColor: colors.card,
@@ -49,8 +49,8 @@ export const sharedStyles = StyleSheet.create({
   },
   title: {
     color: colors.text,
-    fontSize: 28,
+    fontSize: 26,
     fontWeight: "700",
-    lineHeight: 34
+    lineHeight: 32
   }
 });

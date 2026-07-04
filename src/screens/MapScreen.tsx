@@ -110,16 +110,18 @@ export function MapScreen({ navigation }: Props) {
           </View>
         ) : (
           <>
-            <View style={styles.summaryGrid}>
-              <SummaryCard
+            <View style={[sharedStyles.card, styles.summaryCard]}>
+              <SummaryRow
                 label={pluralize(summary.encountersCount, "avistamiento", "avistamientos")}
                 value={summary.encountersCount}
               />
-              <SummaryCard
+              <View style={styles.summaryDivider} />
+              <SummaryRow
                 label={pluralize(summary.speciesCount, "especie", "especies")}
                 value={summary.speciesCount}
               />
-              <SummaryCard
+              <View style={styles.summaryDivider} />
+              <SummaryRow
                 label={pluralize(summary.countriesCount, "país", "países")}
                 value={summary.countriesCount}
               />
@@ -219,9 +221,9 @@ function SecondaryButton({
   );
 }
 
-function SummaryCard({ label, value }: { label: string; value: number }) {
+function SummaryRow({ label, value }: { label: string; value: number }) {
   return (
-    <View style={[sharedStyles.card, styles.summaryCard]}>
+    <View style={styles.summaryRow}>
       <Text style={styles.summaryValue}>{value}</Text>
       <Text style={styles.summaryLabel}>{label}</Text>
     </View>
@@ -286,34 +288,45 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: colors.text,
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: "700",
-    lineHeight: 26
+    lineHeight: 25
   },
   summaryCard: {
-    flex: 1,
-    minWidth: 96
+    gap: 0,
+    paddingVertical: 6
   },
-  summaryGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10
+  summaryDivider: {
+    backgroundColor: colors.border,
+    height: 1,
+    marginHorizontal: 2
   },
   summaryLabel: {
     color: colors.muted,
-    fontSize: 14,
-    lineHeight: 20
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: "right"
+  },
+  summaryRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 14,
+    minHeight: 46,
+    paddingHorizontal: 10,
+    paddingVertical: 8
   },
   summaryValue: {
     color: colors.text,
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: "700",
-    lineHeight: 34
+    lineHeight: 30,
+    minWidth: 40
   },
   title: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 23,
     fontWeight: "700",
-    lineHeight: 30
+    lineHeight: 29
   }
 });
