@@ -1,7 +1,9 @@
+import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -11,10 +13,13 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
+import { RootTabParamList } from "../navigation/AppNavigator";
 import { Alias, Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
-export function SpeciesScreen() {
+type Props = BottomTabScreenProps<RootTabParamList, "Species">;
+
+export function SpeciesScreen({ navigation }: Props) {
   const [taxa, setTaxa] = useState<Taxon[]>([]);
   const [aliases, setAliases] = useState<Alias[]>([]);
   const [query, setQuery] = useState("");
@@ -102,7 +107,18 @@ export function SpeciesScreen() {
           />
         }
         renderItem={({ item }) => (
-          <View style={sharedStyles.card}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              navigation.navigate("SpeciesDetail", {
+                taxonId: String(item.taxon_id)
+              })
+            }
+            style={({ pressed }) => [
+              sharedStyles.card,
+              pressed ? styles.pressed : undefined
+            ]}
+          >
             <Text style={styles.name}>
               {item.common_name_es ?? "Especie sin nombre"}
             </Text>
@@ -111,7 +127,7 @@ export function SpeciesScreen() {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
-          </View>
+          </Pressable>
         )}
       />
     </SafeAreaView>
@@ -127,6 +143,9 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "700",
     lineHeight: 24
+  },
+  pressed: {
+    opacity: 0.75
   },
   searchInput: {
     backgroundColor: colors.card,

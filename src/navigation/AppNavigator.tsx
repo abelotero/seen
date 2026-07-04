@@ -7,12 +7,14 @@ import { CollectionScreen } from "../screens/CollectionScreen";
 import { MapScreen } from "../screens/MapScreen";
 import { ProfileScreen } from "../screens/ProfileScreen";
 import { RegisterScreen } from "../screens/RegisterScreen";
+import { SpeciesDetailScreen } from "../screens/SpeciesDetailScreen";
 import { SpeciesScreen } from "../screens/SpeciesScreen";
 import { colors } from "../screens/styles";
 
 export type RootTabParamList = {
   Map: undefined;
   Species: undefined;
+  SpeciesDetail: { taxonId: string };
   Register: undefined;
   Collection: undefined;
   Profile: undefined;
@@ -66,6 +68,15 @@ export function AppNavigator() {
             tabBarLabel: ({ color, focused }) => (
               <TabLabel color={color} focused={focused} label="Especies" />
             )
+          }}
+        />
+        <Tab.Screen
+          name="SpeciesDetail"
+          component={SpeciesDetailScreen}
+          options={{
+            tabBarButton: () => null,
+            tabBarItemStyle: styles.hiddenTabItem,
+            title: "Detalle"
           }}
         />
         <Tab.Screen
@@ -134,6 +145,9 @@ const styles = StyleSheet.create({
     display: "none",
     height: 0,
     width: 0
+  },
+  hiddenTabItem: {
+    display: "none"
   },
   primaryTabLabel: {
     fontSize: 22,

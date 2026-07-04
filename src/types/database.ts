@@ -12,6 +12,8 @@ export type Taxon = {
   difficulty_label_es: string | null;
   seen_score: number | null;
   seen_category_es?: string | null;
+  iucn_status?: string | null;
+  regions?: string[] | string | null;
 };
 
 export type Alias = {
