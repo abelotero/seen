@@ -23,7 +23,7 @@ export const sharedStyles = StyleSheet.create({
   content: {
     gap: 14,
     padding: 16,
-    paddingBottom: 28
+    paddingBottom: 24
   },
   card: {
     backgroundColor: colors.card,

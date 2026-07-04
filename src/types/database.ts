@@ -31,6 +31,15 @@ export type WildlifeCollection = {
   type: string | null;
 };
 
+export type CollectionTaxon = {
+  collection_id: string | number;
+  taxon_id: string | number;
+  slot_key: string | null;
+  slot_label_es: string | null;
+  sort_order: number | null;
+  is_required: boolean | null;
+};
+
 export type EncounterWithTaxon = {
   encounter_id?: string | number;
   user_id: string;
