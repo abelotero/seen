@@ -15,7 +15,7 @@ export type RootTabParamList = {
   Map: undefined;
   Species: undefined;
   SpeciesDetail: { taxonId: string };
-  Register: undefined;
+  Register: { taxonId?: string } | undefined;
   Collection: undefined;
   Profile: undefined;
 };

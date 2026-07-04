@@ -112,7 +112,7 @@ export function SpeciesDetailScreen({ navigation, route }: Props) {
   );
 
   function handleRegister() {
-    navigation.navigate("Register");
+    navigation.navigate("Register", { taxonId: String(route.params.taxonId) });
   }
 
   function handleBack() {

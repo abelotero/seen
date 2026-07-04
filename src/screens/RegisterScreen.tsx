@@ -1,4 +1,5 @@
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
+import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -29,13 +30,15 @@ type SavedEncounter = {
   taxon: Taxon;
 };
 
-export function RegisterScreen({ navigation }: Props) {
+export function RegisterScreen({ navigation, route }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Taxon[]>([]);
   const [selectedTaxon, setSelectedTaxon] = useState<Taxon | null>(null);
   const [locationName, setLocationName] = useState("");
   const [country, setCountry] = useState("");
   const [dateSeen, setDateSeen] = useState(today);
+  const [originTaxonId, setOriginTaxonId] = useState<string | null>(null);
+  const [isLoadingSelectedTaxon, setIsLoadingSelectedTaxon] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -86,6 +89,74 @@ export function RegisterScreen({ navigation }: Props) {
     return () => clearTimeout(timeout);
   }, [normalizedQuery, searchTaxa]);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (!route.params?.taxonId) {
+        setOriginTaxonId(null);
+      }
+    }, [route.params?.taxonId])
+  );
+
+  useEffect(() => {
+    const taxonId = route.params?.taxonId;
+
+    if (!taxonId || String(selectedTaxon?.taxon_id) === taxonId) {
+      return;
+    }
+
+    setOriginTaxonId(taxonId);
+    let isActive = true;
+
+    async function loadSelectedTaxon() {
+      setIsLoadingSelectedTaxon(true);
+      setSavedEncounter(null);
+      setErrorMessage(null);
+
+      const { data, error } = await fetchTaxaSearchData();
+      const cachedTaxon = data?.taxa.find(
+        (taxon) => String(taxon.taxon_id) === taxonId
+      );
+
+      if (cachedTaxon) {
+        if (isActive) {
+          handleSelectTaxon(cachedTaxon);
+          setIsLoadingSelectedTaxon(false);
+        }
+        return;
+      }
+
+      const taxonResponse = await supabase
+        .from("taxa")
+        .select(
+          "taxon_id, common_name_es, common_name_en, scientific_name, subcategory_es, difficulty_label_es, seen_score"
+        )
+        .eq("taxon_id", taxonId)
+        .maybeSingle();
+
+      if (!isActive) {
+        return;
+      }
+
+      if (error || taxonResponse.error || !taxonResponse.data) {
+        setErrorMessage(
+          error?.message ??
+            taxonResponse.error?.message ??
+            "No se pudo cargar la especie seleccionada."
+        );
+      } else {
+        handleSelectTaxon(taxonResponse.data as Taxon);
+      }
+
+      setIsLoadingSelectedTaxon(false);
+    }
+
+    loadSelectedTaxon();
+
+    return () => {
+      isActive = false;
+    };
+  }, [route.params?.taxonId, selectedTaxon?.taxon_id]);
+
   function handleSelectTaxon(taxon: Taxon) {
     setSelectedTaxon(taxon);
     setQuery("");
@@ -95,10 +166,26 @@ export function RegisterScreen({ navigation }: Props) {
   }
 
   function handleChangeTaxon() {
+    if (originTaxonId) {
+      navigation.setParams({ taxonId: undefined });
+      navigation.navigate("Species");
+      return;
+    }
+
+    navigation.setParams({ taxonId: undefined });
     setSelectedTaxon(null);
     setQuery("");
     setResults([]);
+    setIsLoadingSelectedTaxon(false);
     setErrorMessage(null);
+  }
+
+  function handleBackToDetail() {
+    if (!originTaxonId) {
+      return;
+    }
+
+    navigation.navigate("SpeciesDetail", { taxonId: originTaxonId });
   }
 
   function resetForm() {
@@ -111,6 +198,8 @@ export function RegisterScreen({ navigation }: Props) {
   }
 
   function handleRegisterAnother() {
+    navigation.setParams({ taxonId: undefined });
+    setOriginTaxonId(null);
     resetForm();
     setErrorMessage(null);
     setSavedEncounter(null);
@@ -121,6 +210,10 @@ export function RegisterScreen({ navigation }: Props) {
   }
 
   async function handleSave() {
+    if (isSaving) {
+      return;
+    }
+
     setErrorMessage(null);
     setSavedEncounter(null);
 
@@ -129,13 +222,18 @@ export function RegisterScreen({ navigation }: Props) {
       return;
     }
 
-    if (!locationName.trim() || !country.trim() || !dateSeen.trim()) {
-      setErrorMessage("Completa lugar, país y fecha.");
+    if (!locationName.trim()) {
+      setErrorMessage("Introduce el lugar del avistamiento.");
+      return;
+    }
+
+    if (!country.trim()) {
+      setErrorMessage("Introduce el país.");
       return;
     }
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateSeen.trim())) {
-      setErrorMessage("Usa una fecha con formato YYYY-MM-DD.");
+      setErrorMessage("Introduce una fecha válida.");
       return;
     }
 
@@ -216,7 +314,26 @@ export function RegisterScreen({ navigation }: Props) {
           />
         ) : (
           <>
-        {!selectedTaxon ? (
+        {originTaxonId ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={handleBackToDetail}
+            style={({ pressed }) => [
+              styles.backLink,
+              pressed ? styles.pressed : undefined
+            ]}
+          >
+            <Text style={styles.backLinkText}>Volver al detalle</Text>
+          </Pressable>
+        ) : null}
+
+        {isLoadingSelectedTaxon ? (
+          <View style={sharedStyles.card}>
+            <ActivityIndicator color={colors.accent} />
+          </View>
+        ) : null}
+
+        {!selectedTaxon && !isLoadingSelectedTaxon ? (
           <>
             <View style={styles.field}>
               <TextInput
@@ -340,7 +457,7 @@ export function RegisterScreen({ navigation }: Props) {
           ]}
         >
           {isSaving ? (
-            <ActivityIndicator color="#FFFFFF" />
+            <Text style={styles.primaryButtonText}>Registrando...</Text>
           ) : (
             <Text style={styles.primaryButtonText}>Guardar avistamiento</Text>
           )}
@@ -423,6 +540,17 @@ function SuccessCard({
 const styles = StyleSheet.create({
   actions: {
     gap: 10
+  },
+  backLink: {
+    alignSelf: "flex-start",
+    minHeight: 28,
+    justifyContent: "center"
+  },
+  backLinkText: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 20
   },
   detail: {
     color: colors.text,
