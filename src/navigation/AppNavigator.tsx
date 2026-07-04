@@ -4,6 +4,7 @@ import { StyleSheet, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CollectionScreen } from "../screens/CollectionScreen";
+import { EncounterDetailScreen } from "../screens/EncounterDetailScreen";
 import { MapScreen } from "../screens/MapScreen";
 import { ProfileScreen } from "../screens/ProfileScreen";
 import { RegisterScreen } from "../screens/RegisterScreen";
@@ -13,6 +14,7 @@ import { colors } from "../screens/styles";
 
 export type RootTabParamList = {
   Map: undefined;
+  EncounterDetail: { encounterId: string };
   Species: undefined;
   SpeciesDetail: { taxonId: string };
   Register: { taxonId?: string } | undefined;
@@ -58,6 +60,15 @@ export function AppNavigator() {
             tabBarLabel: ({ color, focused }) => (
               <TabLabel color={color} focused={focused} label="Mapa" />
             )
+          }}
+        />
+        <Tab.Screen
+          name="EncounterDetail"
+          component={EncounterDetailScreen}
+          options={{
+            tabBarButton: () => null,
+            tabBarItemStyle: styles.hiddenTabItem,
+            title: "Avistamiento"
           }}
         />
         <Tab.Screen

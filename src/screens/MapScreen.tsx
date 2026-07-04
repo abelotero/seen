@@ -146,6 +146,13 @@ export function MapScreen({ navigation }: Props) {
                 <EncounterCard
                   encounter={encounter}
                   key={`${encounter.encounter_id ?? encounter.taxon_id}-${encounter.date_seen}-${encounter.location_name}`}
+                  onPress={() => {
+                    if (encounter.encounter_id !== undefined) {
+                      navigation.navigate("EncounterDetail", {
+                        encounterId: String(encounter.encounter_id)
+                      });
+                    }
+                  }}
                 />
               ))}
             </View>
@@ -156,13 +163,26 @@ export function MapScreen({ navigation }: Props) {
   );
 }
 
-function EncounterCard({ encounter }: { encounter: EncounterWithTaxon }) {
+function EncounterCard({
+  encounter,
+  onPress
+}: {
+  encounter: EncounterWithTaxon;
+  onPress: () => void;
+}) {
   const taxon = Array.isArray(encounter.taxa)
     ? encounter.taxa[0]
     : encounter.taxa;
 
   return (
-    <View style={sharedStyles.card}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        sharedStyles.card,
+        pressed ? styles.pressed : undefined
+      ]}
+    >
       <Text style={styles.name}>
         {taxon?.common_name_es ?? "Especie sin nombre"}
       </Text>
@@ -175,7 +195,7 @@ function EncounterCard({ encounter }: { encounter: EncounterWithTaxon }) {
         {[encounter.location_name, encounter.country].filter(Boolean).join(" · ")}
       </Text>
       <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
-    </View>
+    </Pressable>
   );
 }
 
