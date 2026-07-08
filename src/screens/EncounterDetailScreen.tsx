@@ -14,6 +14,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DateField } from "../components/DateField";
+import { isValidDateSeen } from "../lib/date";
 import { supabase } from "../lib/supabase";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Taxon } from "../types/database";
@@ -167,7 +169,7 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
       return;
     }
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateSeen.trim())) {
+    if (!isValidDateSeen(dateSeen)) {
       setErrorMessage("Introduce una fecha válida.");
       return;
     }
@@ -324,10 +326,9 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
                     onChangeText={setCountry}
                     value={country}
                   />
-                  <EditableField
-                    autoCapitalize="none"
+                  <DateField
                     label="Fecha"
-                    onChangeText={setDateSeen}
+                    onChange={setDateSeen}
                     value={dateSeen}
                   />
                   <View style={styles.editActions}>

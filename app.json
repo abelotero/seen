@@ -17,6 +17,9 @@
         "backgroundColor": "#FAF8F3"
       },
       "edgeToEdgeEnabled": true
-    }
+    },
+    "plugins": [
+      "@react-native-community/datetimepicker"
+    ]
   }
 }

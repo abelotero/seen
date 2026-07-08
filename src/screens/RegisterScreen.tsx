@@ -12,13 +12,15 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DateField } from "../components/DateField";
+import { formatDateForSupabase, isValidDateSeen } from "../lib/date";
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => formatDateForSupabase(new Date());
 
 type Props = BottomTabScreenProps<RootTabParamList, "Register">;
 
@@ -232,7 +234,7 @@ export function RegisterScreen({ navigation, route }: Props) {
       return;
     }
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateSeen.trim())) {
+    if (!isValidDateSeen(dateSeen)) {
       setErrorMessage("Introduce una fecha válida.");
       return;
     }
@@ -428,17 +430,11 @@ export function RegisterScreen({ navigation, route }: Props) {
             />
           </View>
 
-          <View style={styles.field}>
-            <Text style={sharedStyles.label}>Fecha</Text>
-            <TextInput
-              autoCapitalize="none"
-              onChangeText={setDateSeen}
-              placeholder="YYYY-MM-DD"
-              placeholderTextColor={colors.muted}
-              style={styles.input}
-              value={dateSeen}
-            />
-          </View>
+          <DateField
+            label="Fecha"
+            onChange={setDateSeen}
+            value={dateSeen}
+          />
         </View>
 
         {errorMessage ? (
