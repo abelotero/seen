@@ -53,11 +53,19 @@ export type EncounterWithTaxon = {
   taxa:
     | Pick<
         Taxon,
-        "taxon_id" | "common_name_es" | "subcategory_es" | "difficulty_label_es"
+        | "taxon_id"
+        | "common_name_es"
+        | "subcategory_es"
+        | "difficulty_label_es"
+        | "seen_score"
       >
     | Pick<
         Taxon,
-        "taxon_id" | "common_name_es" | "subcategory_es" | "difficulty_label_es"
+        | "taxon_id"
+        | "common_name_es"
+        | "subcategory_es"
+        | "difficulty_label_es"
+        | "seen_score"
       >[]
     | null;
 };

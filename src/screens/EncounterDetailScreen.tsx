@@ -309,7 +309,7 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
                       pressed ? styles.pressed : undefined
                     ]}
                   >
-                    <Text style={styles.editButtonText}>✎</Text>
+                    <Text style={styles.editButtonText}>Editar</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -521,15 +521,15 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: 8,
     borderWidth: 1,
-    height: 34,
     justifyContent: "center",
-    width: 34
+    minHeight: 34,
+    paddingHorizontal: 10
   },
   editButtonText: {
-    color: colors.text,
-    fontSize: 18,
+    color: colors.muted,
+    fontSize: 13,
     fontWeight: "700",
-    lineHeight: 22
+    lineHeight: 18
   },
   editField: {
     gap: 6

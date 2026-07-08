@@ -18,9 +18,24 @@ import { colors, sharedStyles } from "./styles";
 
 type Props = BottomTabScreenProps<RootTabParamList, "Map">;
 
+type HomeStats = {
+  countriesCount: number;
+  encountersCount: number;
+  seenScore: number;
+  speciesCount: number;
+};
+
+const emptyStats: HomeStats = {
+  countriesCount: 0,
+  encountersCount: 0,
+  seenScore: 0,
+  speciesCount: 0
+};
+
 export function MapScreen({ navigation }: Props) {
   const [encounters, setEncounters] = useState<EncounterWithTaxon[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [homeStats, setHomeStats] = useState<HomeStats>(emptyStats);
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchEncounters = useCallback(async () => {
@@ -35,6 +50,7 @@ export function MapScreen({ navigation }: Props) {
     if (userError || !user) {
       setErrorMessage(userError?.message ?? "No se encontró la sesión.");
       setEncounters([]);
+      setHomeStats(emptyStats);
       setIsLoading(false);
       return;
     }
@@ -42,7 +58,7 @@ export function MapScreen({ navigation }: Props) {
     const { data, error } = await supabase
       .from("encounters")
       .select(
-        "encounter_id, user_id, taxon_id, location_name, country, date_seen, created_at, taxa(taxon_id, common_name_es, subcategory_es, difficulty_label_es)"
+        "encounter_id, user_id, taxon_id, location_name, country, date_seen, created_at, taxa(taxon_id, common_name_es, subcategory_es, difficulty_label_es, seen_score)"
       )
       .eq("user_id", user.id)
       .order("date_seen", { ascending: false })
@@ -56,6 +72,23 @@ export function MapScreen({ navigation }: Props) {
       setEncounters((data ?? []) as EncounterWithTaxon[]);
     }
 
+    const { data: statsData } = await supabase
+      .from("user_profile_stats")
+      .select("taxa_seen_count, countries_count, encounters_count, seen_score")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (statsData) {
+      setHomeStats({
+        countriesCount: Number(statsData.countries_count) || 0,
+        encountersCount: Number(statsData.encounters_count) || 0,
+        seenScore: Number(statsData.seen_score) || 0,
+        speciesCount: Number(statsData.taxa_seen_count) || 0
+      });
+    } else {
+      setHomeStats(emptyStats);
+    }
+
     setIsLoading(false);
   }, []);
 
@@ -66,6 +99,15 @@ export function MapScreen({ navigation }: Props) {
   );
 
   const summary = useMemo(() => {
+    if (
+      homeStats.countriesCount > 0 ||
+      homeStats.encountersCount > 0 ||
+      homeStats.seenScore > 0 ||
+      homeStats.speciesCount > 0
+    ) {
+      return homeStats;
+    }
+
     const species = new Set(
       encounters.map((encounter) => String(encounter.taxon_id))
     );
@@ -75,12 +117,21 @@ export function MapScreen({ navigation }: Props) {
         .filter((country): country is string => Boolean(country))
     );
 
+    const seenScore = encounters.reduce((total, encounter) => {
+      const taxon = Array.isArray(encounter.taxa)
+        ? encounter.taxa[0]
+        : encounter.taxa;
+
+      return total + (taxon?.seen_score ?? 0);
+    }, 0);
+
     return {
       countriesCount: countries.size,
       encountersCount: encounters.length,
+      seenScore,
       speciesCount: species.size
     };
-  }, [encounters]);
+  }, [encounters, homeStats]);
 
   function goToRegister() {
     navigation.navigate("Register");
@@ -89,7 +140,13 @@ export function MapScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
       <ScrollView contentContainerStyle={sharedStyles.content}>
-        <Text style={sharedStyles.title}>Tu mapa Seen</Text>
+        <View style={styles.header}>
+          <Text style={sharedStyles.title}>Tu mapa Seen</Text>
+          <Text style={styles.subtitle}>
+            Un registro tranquilo de las especies y lugares que ya forman parte
+            de tu colección.
+          </Text>
+        </View>
 
         {isLoading ? (
           <View style={sharedStyles.card}>
@@ -97,9 +154,12 @@ export function MapScreen({ navigation }: Props) {
           </View>
         ) : encounters.length === 0 ? (
           <View style={[sharedStyles.card, styles.emptyCard]}>
-            <Text style={styles.title}>Tu mapa Seen está vacío</Text>
+            <Text style={styles.title}>
+              Tu mapa empieza con tu primer avistamiento.
+            </Text>
             <Text style={sharedStyles.hint}>
-              Registra tu primer avistamiento para empezar tu colección.
+              Guarda una especie vista en libertad y empieza a construir tu
+              memoria natural.
             </Text>
             {errorMessage ? (
               <Text accessibilityRole="alert" style={sharedStyles.error}>
@@ -111,20 +171,23 @@ export function MapScreen({ navigation }: Props) {
         ) : (
           <>
             <View style={[sharedStyles.card, styles.summaryCard]}>
+              <Text style={styles.summaryTitle}>Tu colección en libertad</Text>
+              <SummaryRow
+                label={pluralize(summary.speciesCount, "especie vista", "especies vistas")}
+                value={summary.speciesCount}
+              />
+              <View style={styles.summaryDivider} />
               <SummaryRow
                 label={pluralize(summary.encountersCount, "avistamiento", "avistamientos")}
                 value={summary.encountersCount}
               />
               <View style={styles.summaryDivider} />
               <SummaryRow
-                label={pluralize(summary.speciesCount, "especie", "especies")}
-                value={summary.speciesCount}
-              />
-              <View style={styles.summaryDivider} />
-              <SummaryRow
                 label={pluralize(summary.countriesCount, "país", "países")}
                 value={summary.countriesCount}
               />
+              <View style={styles.summaryDivider} />
+              <SummaryRow label="Seen Score" value={summary.seenScore} />
             </View>
 
             {errorMessage ? (
@@ -134,7 +197,12 @@ export function MapScreen({ navigation }: Props) {
             ) : null}
 
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Avistamientos recientes</Text>
+              <View style={styles.sectionText}>
+                <Text style={styles.sectionTitle}>Últimos avistamientos</Text>
+                <Text style={sharedStyles.hint}>
+                  Tus registros más recientes, listos para revisar o corregir.
+                </Text>
+              </View>
               <SecondaryButton
                 label="Registrar nuevo avistamiento"
                 onPress={goToRegister}
@@ -153,6 +221,13 @@ export function MapScreen({ navigation }: Props) {
                       });
                     }
                   }}
+                  onEdit={() => {
+                    if (encounter.encounter_id !== undefined) {
+                      navigation.navigate("EncounterDetail", {
+                        encounterId: String(encounter.encounter_id)
+                      });
+                    }
+                  }}
                 />
               ))}
             </View>
@@ -165,9 +240,11 @@ export function MapScreen({ navigation }: Props) {
 
 function EncounterCard({
   encounter,
+  onEdit,
   onPress
 }: {
   encounter: EncounterWithTaxon;
+  onEdit: () => void;
   onPress: () => void;
 }) {
   const taxon = Array.isArray(encounter.taxa)
@@ -183,18 +260,40 @@ function EncounterCard({
         pressed ? styles.pressed : undefined
       ]}
     >
-      <Text style={styles.name}>
-        {taxon?.common_name_es ?? "Especie sin nombre"}
-      </Text>
-      <Text style={sharedStyles.hint}>
-        {[taxon?.subcategory_es, taxon?.difficulty_label_es]
-          .filter(Boolean)
-          .join(" · ")}
-      </Text>
-      <Text style={styles.detail}>
-        {[encounter.location_name, encounter.country].filter(Boolean).join(" · ")}
-      </Text>
-      <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
+      <View style={styles.encounterHeader}>
+        <View style={styles.encounterText}>
+          <Text style={styles.name}>
+            {taxon?.common_name_es ?? "Especie sin nombre"}
+          </Text>
+          <Text style={styles.place}>
+            {[encounter.location_name, encounter.country]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityLabel="Editar avistamiento"
+          accessibilityRole="button"
+          onPress={(event) => {
+            event.stopPropagation();
+            onEdit();
+          }}
+          style={({ pressed }) => [
+            styles.editButton,
+            pressed ? styles.pressed : undefined
+          ]}
+        >
+          <Text style={styles.editButtonText}>Editar</Text>
+        </Pressable>
+      </View>
+      <View style={styles.encounterMeta}>
+        <Text style={styles.dateText}>{encounter.date_seen ?? "Sin fecha"}</Text>
+        <Text style={styles.metaText}>
+          {[taxon?.difficulty_label_es, `+${taxon?.seen_score ?? 0} Seen Score`]
+            .filter(Boolean)
+            .join(" · ")}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -255,23 +354,64 @@ function pluralize(count: number, singular: string, plural: string) {
 }
 
 const styles = StyleSheet.create({
-  detail: {
+  dateText: {
     color: colors.text,
-    fontSize: 15,
-    lineHeight: 21,
-    marginTop: 8
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 20
+  },
+  editButton: {
+    alignItems: "center",
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 34,
+    paddingHorizontal: 10
+  },
+  editButtonText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18
   },
   emptyCard: {
     gap: 14
   },
+  encounterHeader: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 12
+  },
+  encounterMeta: {
+    gap: 3,
+    marginTop: 12
+  },
+  encounterText: {
+    flex: 1,
+    gap: 6
+  },
+  header: {
+    gap: 6
+  },
   list: {
     gap: 10
+  },
+  metaText: {
+    color: colors.muted,
+    fontSize: 14,
+    lineHeight: 20
   },
   name: {
     color: colors.text,
     fontSize: 18,
     fontWeight: "700",
     lineHeight: 24
+  },
+  place: {
+    color: colors.text,
+    fontSize: 15,
+    lineHeight: 21
   },
   pressed: {
     opacity: 0.78
@@ -304,7 +444,11 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   sectionHeader: {
-    gap: 12
+    gap: 12,
+    marginTop: 2
+  },
+  sectionText: {
+    gap: 4
   },
   sectionTitle: {
     color: colors.text,
@@ -314,7 +458,7 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     gap: 0,
-    paddingVertical: 6
+    paddingVertical: 8
   },
   summaryDivider: {
     backgroundColor: colors.border,
@@ -342,6 +486,19 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     lineHeight: 30,
     minWidth: 40
+  },
+  summaryTitle: {
+    color: colors.text,
+    fontSize: 17,
+    fontWeight: "700",
+    lineHeight: 23,
+    paddingBottom: 6,
+    paddingHorizontal: 10
+  },
+  subtitle: {
+    color: colors.muted,
+    fontSize: 15,
+    lineHeight: 21
   },
   title: {
     color: colors.text,
