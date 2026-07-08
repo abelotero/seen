@@ -2,6 +2,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { ReactNode, useCallback, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +10,8 @@ import {
   View
 } from "react-native";
 import type { DimensionValue } from "react-native";
+import * as FileSystem from "expo-file-system/legacy";
+import * as ImagePicker from "expo-image-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { supabase } from "../lib/supabase";
@@ -28,6 +31,8 @@ const emptyStats: ProfileStats = {
   seen_score: 0,
   species_seen: 0
 };
+
+const AVATAR_BUCKET = "avatars";
 
 type RecentSpecies = EncounterWithTaxon;
 
@@ -49,8 +54,14 @@ export function ProfileScreen() {
     CollectionProgressPreview[]
   >([]);
   const [stats, setStats] = useState<ProfileStats>(emptyStats);
+  const [avatarDisplayUrl, setAvatarDisplayUrl] = useState<string | null>(null);
+  const [avatarErrorMessage, setAvatarErrorMessage] = useState<string | null>(
+    null
+  );
+  const [didAvatarFailToLoad, setDidAvatarFailToLoad] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
   const fetchProfile = useCallback(async () => {
     setIsLoading(true);
@@ -65,6 +76,7 @@ export function ProfileScreen() {
       setErrorMessage(userError?.message ?? "No se encontró la sesión.");
       setRecentSpecies([]);
       setCollectionProgress([]);
+      setAvatarDisplayUrl(null);
       setIsLoading(false);
       return;
     }
@@ -79,7 +91,7 @@ export function ProfileScreen() {
     ] = await Promise.all([
       supabase
         .from("profiles")
-        .select("user_id, display_name")
+        .select("user_id, display_name, avatar_url")
         .eq("user_id", user.id)
         .maybeSingle(),
       supabase
@@ -115,11 +127,21 @@ export function ProfileScreen() {
 
     if (profileResponse.error) {
       setErrorMessage(profileResponse.error.message);
+      setAvatarDisplayUrl(null);
     } else {
-      setProfile((profileResponse.data as Profile | null) ?? {
+      const nextProfile = (profileResponse.data as Profile | null) ?? {
+        avatar_url: null,
         display_name: user.email ?? "Seen",
         user_id: user.id
-      });
+      };
+      const nextAvatarDisplayUrl = createAvatarDisplayUrl(
+        nextProfile.avatar_url,
+        user.id
+      );
+
+      setProfile(nextProfile);
+      setAvatarDisplayUrl(nextAvatarDisplayUrl);
+      setDidAvatarFailToLoad(false);
     }
 
     if (statsResponse.data) {
@@ -178,6 +200,103 @@ export function ProfileScreen() {
     await supabase.auth.signOut();
   }
 
+  async function handleChangeAvatar() {
+    if (isUploadingAvatar) {
+      return;
+    }
+
+    setAvatarErrorMessage(null);
+
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (!permission.granted) {
+      setAvatarErrorMessage("Permite acceso a tus fotos para añadir una imagen.");
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      allowsEditing: false,
+      mediaTypes: ["images"],
+      quality: 0.9
+    });
+
+    if (result.canceled) {
+      return;
+    }
+
+    const asset = result.assets[0];
+
+    if (!asset?.uri) {
+      setAvatarErrorMessage("No se pudo leer la imagen seleccionada.");
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+
+    try {
+      const {
+        data: { user },
+        error: userError
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        throw new Error(userError?.message ?? "No se encontró la sesión.");
+      }
+
+      const contentType = getImageContentType(asset);
+      const extension = getImageExtension(contentType, asset);
+      const filePath = `${user.id}/avatar-${Date.now()}.${extension}`;
+      const uploadPayload = await createAvatarUploadPayload(asset);
+
+      if (uploadPayload.size <= 0) {
+        throw new Error(
+          "La imagen seleccionada no contiene datos válidos. Prueba con otra foto."
+        );
+      }
+
+      const { error: uploadError } = await supabase.storage
+        .from(AVATAR_BUCKET)
+        .upload(filePath, uploadPayload.body, {
+          contentType,
+          upsert: true
+        });
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      const { data: publicUrlData } = supabase.storage
+        .from(AVATAR_BUCKET)
+        .getPublicUrl(filePath);
+      const avatarUrl = publicUrlData.publicUrl;
+
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update({ avatar_url: avatarUrl })
+        .eq("user_id", user.id);
+
+      if (updateError) {
+        throw updateError;
+      }
+
+      setProfile((currentProfile) => ({
+        avatar_url: avatarUrl,
+        display_name: currentProfile?.display_name ?? user.email ?? "Seen",
+        user_id: currentProfile?.user_id ?? user.id
+      }));
+      setAvatarDisplayUrl(avatarUrl);
+      setDidAvatarFailToLoad(false);
+    } catch (error) {
+      setAvatarErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "No se pudo actualizar la foto de perfil."
+      );
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  }
+
   return (
     <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
       <ScrollView contentContainerStyle={sharedStyles.content}>
@@ -188,12 +307,44 @@ export function ProfileScreen() {
         ) : (
           <>
             <View style={styles.header}>
-              <Text style={styles.name}>
-                {profile?.display_name ?? "Perfil Seen"}
-              </Text>
+              <View style={styles.identityRow}>
+                <Avatar
+                  hasLoadError={didAvatarFailToLoad}
+                  onError={() => setDidAvatarFailToLoad(true)}
+                  profile={profile}
+                  uri={avatarDisplayUrl}
+                />
+                <View style={styles.identityText}>
+                  <Text style={styles.name}>
+                    {profile?.display_name ?? "Perfil Seen"}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={isUploadingAvatar}
+                    onPress={handleChangeAvatar}
+                    style={({ pressed }) => [
+                      styles.avatarButton,
+                      pressed || isUploadingAvatar ? styles.pressed : undefined
+                    ]}
+                  >
+                    <Text style={styles.avatarButtonText}>
+                      {isUploadingAvatar
+                        ? "Subiendo..."
+                        : profile?.avatar_url || avatarDisplayUrl
+                          ? "Cambiar foto"
+                          : "Añadir foto"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
               <Text style={styles.subtitle}>
                 Tu colección personal de fauna vista en libertad.
               </Text>
+              {avatarErrorMessage ? (
+                <Text accessibilityRole="alert" style={sharedStyles.error}>
+                  {avatarErrorMessage}
+                </Text>
+              ) : null}
               {errorMessage ? (
                 <Text accessibilityRole="alert" style={sharedStyles.error}>
                   {errorMessage}
@@ -273,6 +424,37 @@ export function ProfileScreen() {
         )}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function Avatar({
+  hasLoadError,
+  onError,
+  profile,
+  uri
+}: {
+  hasLoadError: boolean;
+  onError: () => void;
+  profile: Profile | null;
+  uri: string | null;
+}) {
+  if (uri && !hasLoadError) {
+    return (
+      <Image
+        accessibilityLabel="Foto de perfil"
+        onError={onError}
+        source={{ uri }}
+        style={styles.avatarImage}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.avatarFallback}>
+      <Text style={styles.avatarInitials}>
+        {getProfileInitials(profile?.display_name)}
+      </Text>
+    </View>
   );
 }
 
@@ -435,9 +617,262 @@ function buildCollectionPreviews({
     .slice(0, 3);
 }
 
+type AvatarUploadPayload = {
+  body: Uint8Array;
+  size: number;
+};
+
+function getImageContentType(asset: ImagePicker.ImagePickerAsset) {
+  if (asset.mimeType) {
+    return asset.mimeType;
+  }
+
+  const fileName = asset.fileName ?? asset.uri;
+  const lowerFileName = fileName.toLowerCase();
+
+  if (lowerFileName.endsWith(".png")) {
+    return "image/png";
+  }
+
+  if (lowerFileName.endsWith(".webp")) {
+    return "image/webp";
+  }
+
+  return "image/jpeg";
+}
+
+function getImageExtension(
+  contentType: string,
+  asset?: ImagePicker.ImagePickerAsset
+) {
+  if (contentType.includes("png")) {
+    return "png";
+  }
+
+  if (contentType.includes("webp")) {
+    return "webp";
+  }
+
+  const fileName = asset?.fileName ?? asset?.uri ?? "";
+  const extension = fileName.toLowerCase().match(/\.([a-z0-9]+)(?:\?|$)/)?.[1];
+
+  if (extension === "png" || extension === "webp" || extension === "jpg") {
+    return extension;
+  }
+
+  return "jpg";
+}
+
+async function createAvatarUploadPayload(
+  asset: ImagePicker.ImagePickerAsset
+): Promise<AvatarUploadPayload> {
+  let base64: string;
+
+  try {
+    base64 = await FileSystem.readAsStringAsync(asset.uri, {
+      encoding: FileSystem.EncodingType.Base64
+    });
+  } catch {
+    throw new Error("No se pudo leer la imagen seleccionada.");
+  }
+
+  console.log("Avatar base64.length", base64.length);
+
+  if (!base64 || base64.length === 0) {
+    throw new Error(
+      "La imagen seleccionada no contiene datos válidos. Prueba con otra foto."
+    );
+  }
+
+  const bytes = base64ToUint8Array(base64);
+
+  console.log("Avatar upload payload bytes", bytes.byteLength);
+
+  if (bytes.byteLength === 0) {
+    throw new Error(
+      "La imagen seleccionada no contiene datos válidos. Prueba con otra foto."
+    );
+  }
+
+  return {
+    body: bytes,
+    size: bytes.byteLength
+  };
+}
+
+function base64ToUint8Array(base64: string) {
+  const cleanBase64 = base64.replace(/[\r\n\s]/g, "");
+  const lookup =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const outputLength =
+    Math.floor((cleanBase64.length * 3) / 4) -
+    (cleanBase64.endsWith("==") ? 2 : cleanBase64.endsWith("=") ? 1 : 0);
+  const bytes = new Uint8Array(Math.max(outputLength, 0));
+  let buffer = 0;
+  let bits = 0;
+  let byteIndex = 0;
+
+  for (let index = 0; index < cleanBase64.length; index += 1) {
+    const character = cleanBase64[index];
+
+    if (character === "=") {
+      break;
+    }
+
+    const value = lookup.indexOf(character);
+
+    if (value < 0) {
+      continue;
+    }
+
+    buffer = (buffer << 6) | value;
+    bits += 6;
+
+    if (bits >= 8) {
+      bits -= 8;
+      bytes[byteIndex] = (buffer >> bits) & 0xff;
+      byteIndex += 1;
+    }
+  }
+
+  return byteIndex === bytes.length ? bytes : bytes.slice(0, byteIndex);
+}
+
+function createAvatarDisplayUrl(avatarValue: string | null, userId: string) {
+  const avatarPath = getAvatarStoragePath(avatarValue, userId);
+
+  if (!avatarValue) {
+    return null;
+  }
+
+  if (avatarValue.trim().startsWith("http")) {
+    return avatarValue.trim();
+  }
+
+  if (!avatarPath) {
+    return null;
+  }
+
+  return supabase.storage.from(AVATAR_BUCKET).getPublicUrl(avatarPath).data
+    .publicUrl;
+}
+
+function getAvatarStoragePath(value: string | null, userId: string) {
+  if (!value) {
+    return null;
+  }
+
+  const trimmedValue = value.trim();
+
+  if (!trimmedValue) {
+    return null;
+  }
+
+  if (!trimmedValue.startsWith("http")) {
+    return normalizeAvatarPath(trimmedValue);
+  }
+
+  try {
+    const url = new URL(trimmedValue);
+    const segments = url.pathname
+      .split("/")
+      .map((segment) => decodeURIComponent(segment))
+      .filter(Boolean);
+    const bucketIndex = segments.findIndex(
+      (segment) => segment.toLowerCase() === AVATAR_BUCKET
+    );
+
+    if (bucketIndex >= 0) {
+      return normalizeAvatarPath(segments.slice(bucketIndex + 1).join("/"));
+    }
+
+    const userIndex = segments.findIndex((segment) => segment === userId);
+
+    if (userIndex >= 0) {
+      return normalizeAvatarPath(segments.slice(userIndex).join("/"));
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function normalizeAvatarPath(value: string) {
+  const path = value.replace(/^\/+/, "");
+  const bucketPrefix = `${AVATAR_BUCKET}/`;
+
+  if (path.toLowerCase().startsWith(bucketPrefix)) {
+    return path.slice(bucketPrefix.length);
+  }
+
+  return path;
+}
+
+function getProfileInitials(displayName: string | null | undefined) {
+  const words = displayName?.trim().split(/\s+/).filter(Boolean) ?? [];
+
+  if (words.length === 0) {
+    return "S";
+  }
+
+  return words
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase())
+    .join("");
+}
+
 const styles = StyleSheet.create({
+  avatarButton: {
+    alignSelf: "flex-start",
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 34,
+    paddingHorizontal: 10
+  },
+  avatarButtonText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18
+  },
+  avatarFallback: {
+    alignItems: "center",
+    backgroundColor: "#EEE9DF",
+    borderColor: colors.border,
+    borderRadius: 34,
+    borderWidth: 1,
+    height: 68,
+    justifyContent: "center",
+    width: 68
+  },
+  avatarImage: {
+    backgroundColor: "#EEE9DF",
+    borderColor: colors.border,
+    borderRadius: 34,
+    borderWidth: 1,
+    height: 68,
+    width: 68
+  },
+  avatarInitials: {
+    color: colors.text,
+    fontSize: 22,
+    fontWeight: "700",
+    lineHeight: 28
+  },
   header: {
     gap: 6
+  },
+  identityRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 14
+  },
+  identityText: {
+    flex: 1,
+    gap: 8
   },
   itemDetail: {
     color: colors.text,
