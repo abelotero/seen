@@ -1,4 +1,5 @@
 import { useFocusEffect } from "@react-navigation/native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ReactNode, useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -33,6 +34,7 @@ const emptyStats: ProfileStats = {
 };
 
 const AVATAR_BUCKET = "avatars";
+const ONBOARDING_STORAGE_KEY = "seen:onboarding:v1";
 
 type RecentSpecies = EncounterWithTaxon;
 
@@ -59,6 +61,7 @@ export function ProfileScreen() {
     null
   );
   const [didAvatarFailToLoad, setDidAvatarFailToLoad] = useState(false);
+  const [devMessage, setDevMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
@@ -198,6 +201,11 @@ export function ProfileScreen() {
 
   async function handleSignOut() {
     await supabase.auth.signOut();
+  }
+
+  async function handleResetOnboarding() {
+    await AsyncStorage.removeItem(ONBOARDING_STORAGE_KEY);
+    setDevMessage("Onboarding reseteado. Cierra y vuelve a abrir la app.");
   }
 
   async function handleChangeAvatar() {
@@ -409,6 +417,23 @@ export function ProfileScreen() {
             </ProfileSection>
 
             <View style={styles.signOutBlock}>
+              {__DEV__ ? (
+                <>
+                  {devMessage ? (
+                    <Text style={sharedStyles.hint}>{devMessage}</Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleResetOnboarding}
+                    style={({ pressed }) => [
+                      styles.devButton,
+                      pressed ? styles.pressed : undefined
+                    ]}
+                  >
+                    <Text style={styles.devButtonText}>Reset onboarding</Text>
+                  </Pressable>
+                </>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
                 onPress={handleSignOut}
@@ -862,6 +887,21 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     lineHeight: 28
   },
+  devButton: {
+    alignItems: "center",
+    alignSelf: "flex-start",
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 38,
+    paddingHorizontal: 12
+  },
+  devButtonText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: "700"
+  },
   header: {
     gap: 6
   },
@@ -956,6 +996,7 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   signOutBlock: {
+    gap: 10,
     paddingTop: 4
   },
   statBlock: {
