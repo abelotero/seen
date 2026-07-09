@@ -1,4 +1,5 @@
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
+import * as Location from "expo-location";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -27,9 +28,15 @@ type Props = BottomTabScreenProps<RootTabParamList, "Register">;
 type SavedEncounter = {
   country: string;
   dateSeen: string;
+  hasLocation: boolean;
   isNewSpecies: boolean;
   locationName: string;
   taxon: Taxon;
+};
+
+type Coordinates = {
+  latitude: number;
+  longitude: number;
 };
 
 export function RegisterScreen({ navigation, route }: Props) {
@@ -40,10 +47,13 @@ export function RegisterScreen({ navigation, route }: Props) {
   const [country, setCountry] = useState("");
   const [dateSeen, setDateSeen] = useState(today);
   const [originTaxonId, setOriginTaxonId] = useState<string | null>(null);
+  const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
   const [isLoadingSelectedTaxon, setIsLoadingSelectedTaxon] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [savedEncounter, setSavedEncounter] = useState<SavedEncounter | null>(
     null
   );
@@ -197,6 +207,8 @@ export function RegisterScreen({ navigation, route }: Props) {
     setLocationName("");
     setCountry("");
     setDateSeen(today());
+    setCoordinates(null);
+    setLocationStatus(null);
   }
 
   function handleRegisterAnother() {
@@ -209,6 +221,72 @@ export function RegisterScreen({ navigation, route }: Props) {
 
   function handleViewMap() {
     navigation.navigate("Map");
+  }
+
+  async function handleUseCurrentLocation() {
+    if (isLocating) {
+      return;
+    }
+
+    setIsLocating(true);
+    setLocationStatus(null);
+    setErrorMessage(null);
+
+    const { status } = await Location.requestForegroundPermissionsAsync();
+
+    if (status !== Location.PermissionStatus.GRANTED) {
+      setLocationStatus("No se pudo obtener ubicación");
+      setErrorMessage("Permiso de ubicación denegado.");
+      setIsLocating(false);
+      return;
+    }
+
+    try {
+      const currentPosition = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced
+      });
+      const nextCoordinates = {
+        latitude: currentPosition.coords.latitude,
+        longitude: currentPosition.coords.longitude
+      };
+
+      if (
+        !Number.isFinite(nextCoordinates.latitude) ||
+        !Number.isFinite(nextCoordinates.longitude)
+      ) {
+        setLocationStatus("No se pudo obtener ubicación");
+        return;
+      }
+
+      setCoordinates(nextCoordinates);
+      setLocationStatus("Ubicación añadida");
+
+      try {
+        const [address] = await Location.reverseGeocodeAsync(nextCoordinates);
+        const suggestedPlace = [
+          address?.city,
+          address?.district,
+          address?.subregion,
+          address?.region,
+          address?.name
+        ].find((value) => Boolean(value?.trim()));
+        const suggestedCountry = address?.country;
+
+        if (!locationName.trim() && suggestedPlace) {
+          setLocationName(suggestedPlace);
+        }
+
+        if (!country.trim() && suggestedCountry) {
+          setCountry(suggestedCountry);
+        }
+      } catch {
+        // Coordinates are still valid even when reverse geocoding is unavailable.
+      }
+    } catch {
+      setLocationStatus("No se pudo obtener ubicación");
+    } finally {
+      setIsLocating(false);
+    }
   }
 
   async function handleSave() {
@@ -260,9 +338,9 @@ export function RegisterScreen({ navigation, route }: Props) {
       country: trimmedCountry,
       date_seen: trimmedDateSeen,
       encounter_type: "wild",
-      latitude: null,
+      latitude: coordinates?.latitude ?? null,
       location_name: trimmedLocationName,
-      longitude: null,
+      longitude: coordinates?.longitude ?? null,
       place_id: null,
       taxon_id: selectedTaxon.taxon_id,
       user_id: user.id
@@ -290,6 +368,7 @@ export function RegisterScreen({ navigation, route }: Props) {
       setSavedEncounter({
         country: trimmedCountry,
         dateSeen: trimmedDateSeen,
+        hasLocation: Boolean(coordinates),
         isNewSpecies,
         locationName: trimmedLocationName,
         taxon: selectedTaxon
@@ -435,6 +514,25 @@ export function RegisterScreen({ navigation, route }: Props) {
             onChange={setDateSeen}
             value={dateSeen}
           />
+
+          <View style={styles.locationActions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={isLocating}
+              onPress={handleUseCurrentLocation}
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                pressed || isLocating ? styles.pressed : undefined
+              ]}
+            >
+              <Text style={styles.secondaryButtonText}>
+                {isLocating ? "Obteniendo ubicación..." : "Usar ubicación actual"}
+              </Text>
+            </Pressable>
+            {locationStatus ? (
+              <Text style={styles.locationStatus}>{locationStatus}</Text>
+            ) : null}
+          </View>
         </View>
 
         {errorMessage ? (
@@ -480,9 +578,9 @@ function SuccessCard({
   ]
     .filter(Boolean)
     .join(" · ");
-  const place = [encounter.locationName, encounter.country]
+  const displayLocation = [encounter.locationName, encounter.country]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   return (
     <View style={[sharedStyles.card, styles.successCard]}>
@@ -503,8 +601,13 @@ function SuccessCard({
           {encounter.taxon.common_name_es ?? "Especie sin nombre"}
         </Text>
         {taxonMeta ? <Text style={sharedStyles.hint}>{taxonMeta}</Text> : null}
-        <Text style={styles.detail}>{place}</Text>
+        {displayLocation ? (
+          <Text style={styles.detail}>{displayLocation}</Text>
+        ) : null}
         <Text style={sharedStyles.hint}>{encounter.dateSeen}</Text>
+        {encounter.hasLocation ? (
+          <Text style={sharedStyles.hint}>Ubicación añadida</Text>
+        ) : null}
       </View>
 
       <View style={styles.actions}>
@@ -571,6 +674,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     minHeight: 48,
     paddingHorizontal: 14
+  },
+  locationActions: {
+    gap: 8
+  },
+  locationStatus: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18
   },
   name: {
     color: colors.text,

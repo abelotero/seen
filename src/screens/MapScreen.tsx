@@ -250,6 +250,9 @@ function EncounterCard({
   const taxon = Array.isArray(encounter.taxa)
     ? encounter.taxa[0]
     : encounter.taxa;
+  const displayLocation = [encounter.location_name, encounter.country]
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <Pressable
@@ -265,11 +268,9 @@ function EncounterCard({
           <Text style={styles.name}>
             {taxon?.common_name_es ?? "Especie sin nombre"}
           </Text>
-          <Text style={styles.place}>
-            {[encounter.location_name, encounter.country]
-              .filter(Boolean)
-              .join(" · ")}
-          </Text>
+          {displayLocation ? (
+            <Text style={styles.place}>{displayLocation}</Text>
+          ) : null}
         </View>
         <Pressable
           accessibilityLabel="Editar avistamiento"

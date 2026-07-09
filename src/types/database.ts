@@ -50,6 +50,9 @@ export type EncounterWithTaxon = {
   location_name: string | null;
   country: string | null;
   date_seen: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  place_id?: string | null;
   created_at?: string | null;
   taxa:
     | Pick<

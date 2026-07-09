@@ -121,6 +121,12 @@ export function SpeciesDetailScreen({ navigation, route }: Props) {
 
   const isSeen = encountersCount > 0;
   const regionsLabel = formatRegions(taxon?.regions ?? null);
+  const latestEncounterLocation = [
+    latestEncounter?.location_name,
+    latestEncounter?.country
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
@@ -177,8 +183,7 @@ export function SpeciesDetailScreen({ navigation, route }: Props) {
                     <Text style={sharedStyles.hint}>
                       Último avistamiento:{" "}
                       {[
-                        latestEncounter.location_name,
-                        latestEncounter.country,
+                        latestEncounterLocation,
                         latestEncounter.date_seen
                       ]
                         .filter(Boolean)

@@ -502,9 +502,9 @@ function RecentSpeciesCard({ encounter }: { encounter: RecentSpecies }) {
   const taxon = Array.isArray(encounter.taxa)
     ? encounter.taxa[0]
     : encounter.taxa;
-  const place = [encounter.location_name, encounter.country]
+  const displayLocation = [encounter.location_name, encounter.country]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   return (
     <View style={sharedStyles.card}>
@@ -516,7 +516,9 @@ function RecentSpeciesCard({ encounter }: { encounter: RecentSpecies }) {
           .filter(Boolean)
           .join(" · ")}
       </Text>
-      {place ? <Text style={styles.itemDetail}>{place}</Text> : null}
+      {displayLocation ? (
+        <Text style={styles.itemDetail}>{displayLocation}</Text>
+      ) : null}
       <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
     </View>
   );

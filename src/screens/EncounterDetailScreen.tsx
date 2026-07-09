@@ -1,4 +1,5 @@
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
+import * as Location from "expo-location";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useState } from "react";
 import {
@@ -30,6 +31,9 @@ type EncounterDetail = {
   location_name: string | null;
   country: string | null;
   date_seen: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  place_id: string | null;
   created_at: string | null;
   taxa:
     | EncounterTaxon
@@ -52,10 +56,14 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
   const [country, setCountry] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [dateSeen, setDateSeen] = useState("");
+  const [editLatitude, setEditLatitude] = useState<number | null>(null);
+  const [editLongitude, setEditLongitude] = useState<number | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLocating, setIsLocating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [locationName, setLocationName] = useState("");
 
   const fetchEncounter = useCallback(async () => {
@@ -77,7 +85,7 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     const { data, error } = await supabase
       .from("encounters")
       .select(
-        "encounter_id, user_id, taxon_id, location_name, country, date_seen, created_at, taxa(taxon_id, common_name_es, scientific_name, subcategory_es, difficulty_label_es, seen_score)"
+        "encounter_id, user_id, taxon_id, location_name, country, date_seen, latitude, longitude, place_id, created_at, taxa(taxon_id, common_name_es, scientific_name, subcategory_es, difficulty_label_es, seen_score)"
       )
       .eq("encounter_id", route.params.encounterId)
       .eq("user_id", user.id)
@@ -96,6 +104,9 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
       setLocationName(nextEncounter.location_name ?? "");
       setCountry(nextEncounter.country ?? "");
       setDateSeen(nextEncounter.date_seen ?? "");
+      setEditLatitude(nextEncounter.latitude);
+      setEditLongitude(nextEncounter.longitude);
+      setLocationStatus(null);
       setIsEditing(false);
     }
 
@@ -140,6 +151,9 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     setLocationName(encounter.location_name ?? "");
     setCountry(encounter.country ?? "");
     setDateSeen(encounter.date_seen ?? "");
+    setEditLatitude(encounter.latitude);
+    setEditLongitude(encounter.longitude);
+    setLocationStatus(null);
     setErrorMessage(null);
     setIsEditing(true);
   }
@@ -148,8 +162,76 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     setLocationName(encounter?.location_name ?? "");
     setCountry(encounter?.country ?? "");
     setDateSeen(encounter?.date_seen ?? "");
+    setEditLatitude(encounter?.latitude ?? null);
+    setEditLongitude(encounter?.longitude ?? null);
+    setLocationStatus(null);
     setErrorMessage(null);
     setIsEditing(false);
+  }
+
+  async function handleUseCurrentLocation() {
+    if (isLocating) {
+      return;
+    }
+
+    setIsLocating(true);
+    setLocationStatus(null);
+    setErrorMessage(null);
+
+    const { status } = await Location.requestForegroundPermissionsAsync();
+
+    if (status !== Location.PermissionStatus.GRANTED) {
+      setLocationStatus("No se pudo obtener ubicación");
+      setErrorMessage("Permiso de ubicación denegado.");
+      setIsLocating(false);
+      return;
+    }
+
+    try {
+      const currentPosition = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced
+      });
+      const latitude = currentPosition.coords.latitude;
+      const longitude = currentPosition.coords.longitude;
+
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        setLocationStatus("No se pudo obtener ubicación");
+        return;
+      }
+
+      setEditLatitude(latitude);
+      setEditLongitude(longitude);
+      setLocationStatus("Ubicación añadida");
+
+      try {
+        const [address] = await Location.reverseGeocodeAsync({
+          latitude,
+          longitude
+        });
+        const suggestedPlace = [
+          address?.city,
+          address?.district,
+          address?.subregion,
+          address?.region,
+          address?.name
+        ].find((value) => Boolean(value?.trim()));
+        const suggestedCountry = address?.country;
+
+        if (!locationName.trim() && suggestedPlace) {
+          setLocationName(suggestedPlace);
+        }
+
+        if (!country.trim() && suggestedCountry) {
+          setCountry(suggestedCountry);
+        }
+      } catch {
+        // Coordinates are still valid even when reverse geocoding is unavailable.
+      }
+    } catch {
+      setLocationStatus("No se pudo obtener ubicación");
+    } finally {
+      setIsLocating(false);
+    }
   }
 
   async function handleSaveEdit() {
@@ -190,7 +272,9 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     const payload = {
       country: country.trim(),
       date_seen: dateSeen.trim(),
-      location_name: locationName.trim()
+      latitude: editLatitude,
+      location_name: locationName.trim(),
+      longitude: editLongitude
     };
 
     const { error } = await supabase
@@ -331,6 +415,26 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
                     onChange={setDateSeen}
                     value={dateSeen}
                   />
+                  <View style={styles.locationActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={isLocating || isSaving}
+                      onPress={handleUseCurrentLocation}
+                      style={({ pressed }) => [
+                        styles.cancelButton,
+                        pressed || isLocating ? styles.pressed : undefined
+                      ]}
+                    >
+                      <Text style={styles.cancelButtonText}>
+                        {isLocating
+                          ? "Obteniendo ubicación..."
+                          : "Usar ubicación actual"}
+                      </Text>
+                    </Pressable>
+                    {locationStatus ? (
+                      <Text style={styles.locationStatus}>{locationStatus}</Text>
+                    ) : null}
+                  </View>
                   <View style={styles.editActions}>
                     <Pressable
                       accessibilityRole="button"
@@ -549,6 +653,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     minHeight: 46,
     paddingHorizontal: 12
+  },
+  locationActions: {
+    gap: 8
+  },
+  locationStatus: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18
   },
   infoLabel: {
     color: colors.muted,
