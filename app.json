@@ -10,7 +10,11 @@
       "backgroundColor": "#FAF8F3"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.abelotero.seen",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -21,6 +25,11 @@
     "plugins": [
       "@react-native-community/datetimepicker",
       "@rnmapbox/maps"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "617f10a8-6245-49a1-b5da-52a170e67d20"
+      }
+    }
   }
 }

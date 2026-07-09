@@ -5,8 +5,8 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit"
   },
@@ -19,6 +19,7 @@
     "@rnmapbox/maps": "^10.3.2",
     "@supabase/supabase-js": "^2.110.0",
     "expo": "^54.0.35",
+    "expo-dev-client": "~6.0.21",
     "expo-file-system": "~19.0.23",
     "expo-image-picker": "~17.0.11",
     "expo-location": "~19.0.8",
