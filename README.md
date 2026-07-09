@@ -28,9 +28,35 @@ Completa `.env` con las claves publicas de Supabase:
 ```env
 EXPO_PUBLIC_SUPABASE_URL=
 EXPO_PUBLIC_SUPABASE_ANON_KEY=
+EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN=
+RNMAPBOX_MAPS_DOWNLOAD_TOKEN=
 ```
 
 Usa solo la anon key publica. No uses claves `service_role` en la app.
+
+## Mapbox
+
+La pantalla de mapa usa `@rnmapbox/maps`, que necesita codigo nativo. En Expo Go
+Seen muestra un fallback seguro para evitar crashes; el mapa real solo se carga
+en una development build.
+
+Para generar una development build local:
+
+```sh
+npx expo prebuild
+npx expo run:android
+```
+
+Para iOS, usa:
+
+```sh
+npx expo prebuild
+npx expo run:ios
+```
+
+Antes de compilar Android, define `RNMAPBOX_MAPS_DOWNLOAD_TOKEN` para que Gradle
+pueda descargar los artefactos nativos de Mapbox. Para usar el mapa en runtime,
+define tambien `EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN`.
 
 ## Arrancar la app
 

@@ -19,7 +19,8 @@
       "edgeToEdgeEnabled": true
     },
     "plugins": [
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "@rnmapbox/maps"
     ]
   }
 }

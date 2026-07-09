@@ -3,8 +3,8 @@ import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  NativeModules,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View
@@ -17,6 +17,12 @@ import { EncounterWithTaxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
 type Props = BottomTabScreenProps<RootTabParamList, "Map">;
+type MapboxModule = typeof import("@rnmapbox/maps").default;
+
+type MapEncounter = EncounterWithTaxon & {
+  latitude: number;
+  longitude: number;
+};
 
 type HomeStats = {
   countriesCount: number;
@@ -24,6 +30,10 @@ type HomeStats = {
   seenScore: number;
   speciesCount: number;
 };
+
+const defaultCenter: [number, number] = [-3.7038, 40.4168];
+const mapboxAccessToken = process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN;
+let cachedMapbox: MapboxModule | null | undefined;
 
 const emptyStats: HomeStats = {
   countriesCount: 0,
@@ -33,10 +43,13 @@ const emptyStats: HomeStats = {
 };
 
 export function MapScreen({ navigation }: Props) {
+  const mapbox = getMapbox();
   const [encounters, setEncounters] = useState<EncounterWithTaxon[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [homeStats, setHomeStats] = useState<HomeStats>(emptyStats);
   const [isLoading, setIsLoading] = useState(true);
+  const [selectedEncounter, setSelectedEncounter] =
+    useState<MapEncounter | null>(null);
 
   const fetchEncounters = useCallback(async () => {
     setIsLoading(true);
@@ -51,6 +64,7 @@ export function MapScreen({ navigation }: Props) {
       setErrorMessage(userError?.message ?? "No se encontró la sesión.");
       setEncounters([]);
       setHomeStats(emptyStats);
+      setSelectedEncounter(null);
       setIsLoading(false);
       return;
     }
@@ -58,16 +72,17 @@ export function MapScreen({ navigation }: Props) {
     const { data, error } = await supabase
       .from("encounters")
       .select(
-        "encounter_id, user_id, taxon_id, location_name, country, date_seen, created_at, taxa(taxon_id, common_name_es, subcategory_es, difficulty_label_es, seen_score)"
+        "encounter_id, user_id, taxon_id, location_name, country, date_seen, latitude, longitude, created_at, taxa(taxon_id, common_name_es, subcategory_es, difficulty_label_es, seen_score)"
       )
       .eq("user_id", user.id)
       .order("date_seen", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(20);
+      .limit(100);
 
     if (error) {
       setErrorMessage(error.message);
       setEncounters([]);
+      setSelectedEncounter(null);
     } else {
       setEncounters((data ?? []) as EncounterWithTaxon[]);
     }
@@ -98,162 +113,195 @@ export function MapScreen({ navigation }: Props) {
     }, [fetchEncounters])
   );
 
-  const summary = useMemo(() => {
-    if (
-      homeStats.countriesCount > 0 ||
-      homeStats.encountersCount > 0 ||
-      homeStats.seenScore > 0 ||
-      homeStats.speciesCount > 0
-    ) {
-      return homeStats;
+  const mapEncounters = useMemo(
+    () =>
+      encounters
+        .map((encounter) => {
+          const latitude = Number(encounter.latitude);
+          const longitude = Number(encounter.longitude);
+
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            return null;
+          }
+
+          return {
+            ...encounter,
+            latitude,
+            longitude
+          };
+        })
+        .filter((encounter): encounter is MapEncounter => encounter !== null),
+    [encounters]
+  );
+
+  const cameraCenter = useMemo(() => {
+    if (mapEncounters.length === 0) {
+      return defaultCenter;
     }
 
-    const species = new Set(
-      encounters.map((encounter) => String(encounter.taxon_id))
+    const totals = mapEncounters.reduce(
+      (accumulator, encounter) => ({
+        latitude: accumulator.latitude + encounter.latitude,
+        longitude: accumulator.longitude + encounter.longitude
+      }),
+      { latitude: 0, longitude: 0 }
     );
-    const countries = new Set(
-      encounters
-        .map((encounter) => encounter.country?.trim())
-        .filter((country): country is string => Boolean(country))
-    );
 
-    const seenScore = encounters.reduce((total, encounter) => {
-      const taxon = Array.isArray(encounter.taxa)
-        ? encounter.taxa[0]
-        : encounter.taxa;
+    return [
+      totals.longitude / mapEncounters.length,
+      totals.latitude / mapEncounters.length
+    ] as [number, number];
+  }, [mapEncounters]);
 
-      return total + (taxon?.seen_score ?? 0);
-    }, 0);
+  function handleOpenDetail(encounter: MapEncounter) {
+    if (encounter.encounter_id === undefined) {
+      return;
+    }
 
-    return {
-      countriesCount: countries.size,
-      encountersCount: encounters.length,
-      seenScore,
-      speciesCount: species.size
-    };
-  }, [encounters, homeStats]);
-
-  function goToRegister() {
-    navigation.navigate("Register");
+    navigation.navigate("EncounterDetail", {
+      encounterId: String(encounter.encounter_id)
+    });
   }
+
+  const summaryLabel = [
+    pluralize(homeStats.speciesCount, "especie vista", "especies vistas"),
+    pluralize(mapEncounters.length, "pin", "pins")
+  ].join(" · ");
 
   return (
     <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
-      <ScrollView contentContainerStyle={sharedStyles.content}>
+      <View style={styles.screen}>
         <View style={styles.header}>
           <Text style={sharedStyles.title}>Tu mapa Seen</Text>
-          <Text style={styles.subtitle}>
-            Un registro tranquilo de las especies y lugares que ya forman parte
-            de tu colección.
-          </Text>
+          <Text style={styles.subtitle}>{summaryLabel}</Text>
         </View>
 
-        {isLoading ? (
-          <View style={sharedStyles.card}>
-            <ActivityIndicator color={colors.accent} />
-          </View>
-        ) : encounters.length === 0 ? (
-          <View style={[sharedStyles.card, styles.emptyCard]}>
-            <Text style={styles.title}>
-              Tu mapa empieza con tu primer avistamiento.
-            </Text>
-            <Text style={sharedStyles.hint}>
-              Guarda una especie vista en libertad y empieza a construir tu
-              memoria natural.
-            </Text>
-            {errorMessage ? (
-              <Text accessibilityRole="alert" style={sharedStyles.error}>
-                {errorMessage}
+        <View style={styles.mapShell}>
+          {!mapbox ? (
+            <MapboxFallback pinCount={mapEncounters.length} />
+          ) : !mapboxAccessToken ? (
+            <View style={styles.stateCard}>
+              <Text style={styles.title}>Falta configurar Mapbox</Text>
+              <Text style={sharedStyles.hint}>
+                Añade EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN en tu entorno para cargar
+                el mapa.
               </Text>
-            ) : null}
-            <PrimaryButton label="Registrar avistamiento" onPress={goToRegister} />
-          </View>
-        ) : (
-          <>
-            <View style={[sharedStyles.card, styles.summaryCard]}>
-              <Text style={styles.summaryTitle}>Tu colección en libertad</Text>
-              <SummaryRow
-                label={pluralize(
-                  summary.speciesCount,
-                  "especie vista",
-                  "especies vistas"
-                )}
-                value={summary.speciesCount}
-              />
-              <View style={styles.summaryDivider} />
-              <SummaryRow
-                label={pluralize(
-                  summary.encountersCount,
-                  "avistamiento",
-                  "avistamientos"
-                )}
-                value={summary.encountersCount}
-              />
-              <View style={styles.summaryDivider} />
-              <SummaryRow
-                label={pluralize(summary.countriesCount, "país", "países")}
-                value={summary.countriesCount}
-              />
-              <View style={styles.summaryDivider} />
-              <SummaryRow label="Seen Score" value={summary.seenScore} />
             </View>
-
-            {errorMessage ? (
-              <Text accessibilityRole="alert" style={sharedStyles.error}>
-                {errorMessage}
-              </Text>
-            ) : null}
-
-            <View style={styles.sectionHeader}>
-              <View style={styles.sectionText}>
-                <Text style={styles.sectionTitle}>Últimos avistamientos</Text>
-                <Text style={sharedStyles.hint}>
-                  Tus registros más recientes, listos para revisar o corregir.
-                </Text>
-              </View>
-              <SecondaryButton
-                label="Registrar nuevo avistamiento"
-                onPress={goToRegister}
-              />
+          ) : isLoading ? (
+            <View style={styles.stateCard}>
+              <ActivityIndicator color={colors.accent} />
             </View>
-
-            <View style={styles.list}>
-              {encounters.map((encounter) => (
-                <EncounterCard
-                  encounter={encounter}
-                  key={`${encounter.encounter_id ?? encounter.taxon_id}-${encounter.date_seen}-${encounter.location_name}`}
-                  onPress={() => {
-                    if (encounter.encounter_id !== undefined) {
-                      navigation.navigate("EncounterDetail", {
-                        encounterId: String(encounter.encounter_id)
-                      });
-                    }
-                  }}
-                  onEdit={() => {
-                    if (encounter.encounter_id !== undefined) {
-                      navigation.navigate("EncounterDetail", {
-                        encounterId: String(encounter.encounter_id)
-                      });
-                    }
-                  }}
+          ) : (
+            <>
+              <mapbox.MapView
+                attributionEnabled
+                logoEnabled
+                onPress={() => setSelectedEncounter(null)}
+                scaleBarEnabled={false}
+                style={styles.map}
+                styleURL={mapbox.StyleURL.Outdoors}
+              >
+                <mapbox.Camera
+                  centerCoordinate={cameraCenter}
+                  zoomLevel={mapEncounters.length > 0 ? 3.5 : 1.5}
                 />
-              ))}
-            </View>
-          </>
-        )}
-      </ScrollView>
+                {mapEncounters.map((encounter) => (
+                  <mapbox.PointAnnotation
+                    coordinate={[encounter.longitude, encounter.latitude]}
+                    id={`encounter-${String(encounter.encounter_id ?? encounter.taxon_id)}`}
+                    key={`${encounter.encounter_id ?? encounter.taxon_id}-${encounter.date_seen}-${encounter.latitude}-${encounter.longitude}`}
+                    onSelected={() => setSelectedEncounter(encounter)}
+                  >
+                    <View
+                      style={[
+                        styles.pin,
+                        selectedEncounter?.encounter_id === encounter.encounter_id
+                          ? styles.pinSelected
+                          : undefined
+                      ]}
+                    />
+                  </mapbox.PointAnnotation>
+                ))}
+              </mapbox.MapView>
+
+              {errorMessage ? (
+                <Text accessibilityRole="alert" style={styles.mapError}>
+                  {errorMessage}
+                </Text>
+              ) : null}
+
+              {mapEncounters.length === 0 ? (
+                <View style={styles.emptyOverlay}>
+                  <Text style={styles.emptyTitle}>Sin pins todavía</Text>
+                  <Text style={sharedStyles.hint}>
+                    Los avistamientos sin coordenadas siguen guardados, pero no
+                    aparecen en el mapa.
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+
+        {selectedEncounter ? (
+          <EncounterPreview
+            encounter={selectedEncounter}
+            onOpen={() => handleOpenDetail(selectedEncounter)}
+          />
+        ) : null}
+      </View>
     </SafeAreaView>
   );
 }
 
-function EncounterCard({
+function getMapbox() {
+  if (cachedMapbox !== undefined) {
+    return cachedMapbox;
+  }
+
+  if (!NativeModules.RNMBXModule) {
+    cachedMapbox = null;
+    return cachedMapbox;
+  }
+
+  try {
+    const loadedMapbox = require("@rnmapbox/maps")
+      .default as MapboxModule;
+    loadedMapbox.setAccessToken(mapboxAccessToken ?? null);
+    cachedMapbox = loadedMapbox;
+  } catch {
+    cachedMapbox = null;
+  }
+
+  return cachedMapbox;
+}
+
+function MapboxFallback({ pinCount }: { pinCount: number }) {
+  return (
+    <View style={styles.fallbackMap}>
+      <View style={[styles.fallbackPin, styles.fallbackPinPrimary]} />
+      <View style={[styles.fallbackPin, styles.fallbackPinSecondary]} />
+      <View style={[styles.fallbackPin, styles.fallbackPinTertiary]} />
+      <View style={styles.fallbackPanel}>
+        <Text style={styles.title}>Mapbox requiere dev build</Text>
+        <Text style={sharedStyles.hint}>
+          En Expo Go se muestra esta vista segura. El mapa real se activa al
+          abrir una development build con el modulo nativo de Mapbox.
+        </Text>
+        <Text style={styles.fallbackMeta}>
+          {pluralize(pinCount, "pin preparado", "pins preparados")}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function EncounterPreview({
   encounter,
-  onEdit,
-  onPress
+  onOpen
 }: {
-  encounter: EncounterWithTaxon;
-  onEdit: () => void;
-  onPress: () => void;
+  encounter: MapEncounter;
+  onOpen: () => void;
 }) {
   const taxon = Array.isArray(encounter.taxa)
     ? encounter.taxa[0]
@@ -263,159 +311,155 @@ function EncounterCard({
     .join(", ");
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        sharedStyles.card,
-        pressed ? styles.pressed : undefined
-      ]}
-    >
-      <View style={styles.encounterHeader}>
-        <View style={styles.encounterText}>
-          <Text style={styles.name}>
-            {taxon?.common_name_es ?? "Especie sin nombre"}
-          </Text>
-          {displayLocation ? (
-            <Text style={styles.place}>{displayLocation}</Text>
-          ) : null}
-        </View>
-        <Pressable
-          accessibilityLabel="Editar avistamiento"
-          accessibilityRole="button"
-          onPress={(event) => {
-            event.stopPropagation();
-            onEdit();
-          }}
-          style={({ pressed }) => [
-            styles.editButton,
-            pressed ? styles.pressed : undefined
-          ]}
-        >
-          <Text style={styles.editButtonText}>Editar</Text>
-        </Pressable>
-      </View>
-      <View style={styles.encounterMeta}>
-        <Text style={styles.dateText}>{encounter.date_seen ?? "Sin fecha"}</Text>
-        <Text style={styles.metaText}>
-          {[taxon?.difficulty_label_es, `+${taxon?.seen_score ?? 0} Seen Score`]
-            .filter(Boolean)
-            .join(" · ")}
+    <View style={styles.previewCard}>
+      <View style={styles.previewText}>
+        <Text style={styles.name}>
+          {taxon?.common_name_es ?? "Especie sin nombre"}
         </Text>
+        {displayLocation ? (
+          <Text style={styles.place}>{displayLocation}</Text>
+        ) : null}
+        <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
       </View>
-    </Pressable>
-  );
-}
-
-function PrimaryButton({
-  label,
-  onPress
-}: {
-  label: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.primaryButton,
-        pressed ? styles.pressed : undefined
-      ]}
-    >
-      <Text style={styles.primaryButtonText}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function SecondaryButton({
-  label,
-  onPress
-}: {
-  label: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.secondaryButton,
-        pressed ? styles.pressed : undefined
-      ]}
-    >
-      <Text style={styles.secondaryButtonText}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function SummaryRow({ label, value }: { label: string; value: number }) {
-  return (
-    <View style={styles.summaryRow}>
-      <Text style={styles.summaryValue}>{value}</Text>
-      <Text style={styles.summaryLabel}>{label}</Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onOpen}
+        style={({ pressed }) => [
+          styles.detailButton,
+          pressed ? styles.pressed : undefined
+        ]}
+      >
+        <Text style={styles.detailButtonText}>Ver detalle</Text>
+      </Pressable>
     </View>
   );
 }
 
 function pluralize(count: number, singular: string, plural: string) {
-  return count === 1 ? singular : plural;
+  return `${count} ${count === 1 ? singular : plural}`;
 }
 
 const styles = StyleSheet.create({
-  dateText: {
+  detailButton: {
+    alignItems: "center",
+    backgroundColor: colors.accent,
+    borderRadius: 8,
+    justifyContent: "center",
+    minHeight: 42,
+    paddingHorizontal: 14
+  },
+  detailButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  emptyOverlay: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 6,
+    left: 14,
+    padding: 14,
+    position: "absolute",
+    right: 14,
+    top: 14
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 22
+  },
+  fallbackMap: {
+    backgroundColor: "#E9ECE4",
+    flex: 1,
+    justifyContent: "flex-end",
+    padding: 14
+  },
+  fallbackMeta: {
     color: colors.text,
     fontSize: 14,
     fontWeight: "700",
     lineHeight: 20
   },
-  editButton: {
-    alignItems: "center",
+  fallbackPanel: {
+    backgroundColor: colors.card,
     borderColor: colors.border,
     borderRadius: 8,
     borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 34,
-    paddingHorizontal: 10
+    gap: 8,
+    padding: 14
   },
-  editButtonText: {
-    color: colors.muted,
-    fontSize: 13,
-    fontWeight: "700",
-    lineHeight: 18
+  fallbackPin: {
+    backgroundColor: colors.accent,
+    borderColor: colors.card,
+    borderRadius: 10,
+    borderWidth: 2,
+    height: 20,
+    position: "absolute",
+    width: 20
   },
-  emptyCard: {
-    gap: 14
+  fallbackPinPrimary: {
+    left: "28%",
+    top: "25%"
   },
-  encounterHeader: {
-    alignItems: "flex-start",
-    flexDirection: "row",
-    gap: 12
+  fallbackPinSecondary: {
+    right: "24%",
+    top: "36%"
   },
-  encounterMeta: {
-    gap: 3,
-    marginTop: 12
-  },
-  encounterText: {
-    flex: 1,
-    gap: 6
+  fallbackPinTertiary: {
+    left: "48%",
+    top: "52%"
   },
   header: {
-    gap: 6
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingTop: 16
   },
-  list: {
-    gap: 10
+  map: {
+    flex: 1
   },
-  metaText: {
-    color: colors.muted,
+  mapError: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    color: "#8F3229",
     fontSize: 14,
-    lineHeight: 20
+    left: 14,
+    lineHeight: 20,
+    padding: 12,
+    position: "absolute",
+    right: 14,
+    top: 14
+  },
+  mapShell: {
+    borderColor: colors.border,
+    borderRadius: 8,
+    borderWidth: 1,
+    flex: 1,
+    margin: 16,
+    overflow: "hidden"
   },
   name: {
     color: colors.text,
     fontSize: 18,
     fontWeight: "700",
     lineHeight: 24
+  },
+  pin: {
+    backgroundColor: colors.accent,
+    borderColor: colors.card,
+    borderRadius: 10,
+    borderWidth: 2,
+    height: 20,
+    width: 20
+  },
+  pinSelected: {
+    backgroundColor: colors.text,
+    height: 24,
+    width: 24
   },
   place: {
     color: colors.text,
@@ -425,94 +469,41 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.78
   },
-  primaryButton: {
-    alignItems: "center",
-    backgroundColor: colors.accent,
-    borderRadius: 8,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 18
-  },
-  primaryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "700"
-  },
-  secondaryButton: {
-    alignItems: "center",
+  previewCard: {
+    backgroundColor: colors.card,
     borderColor: colors.border,
     borderRadius: 8,
     borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 42,
-    paddingHorizontal: 14
-  },
-  secondaryButtonText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: "700"
-  },
-  sectionHeader: {
+    bottom: 16,
     gap: 12,
-    marginTop: 2
+    left: 16,
+    padding: 14,
+    position: "absolute",
+    right: 16
   },
-  sectionText: {
+  previewText: {
     gap: 4
   },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: 19,
-    fontWeight: "700",
-    lineHeight: 25
+  screen: {
+    flex: 1
   },
-  summaryCard: {
-    gap: 0,
-    paddingVertical: 8
-  },
-  summaryDivider: {
-    backgroundColor: colors.border,
-    height: 1,
-    marginHorizontal: 2
-  },
-  summaryLabel: {
-    color: colors.muted,
+  stateCard: {
+    alignItems: "flex-start",
+    backgroundColor: colors.card,
     flex: 1,
-    fontSize: 15,
-    lineHeight: 21,
-    textAlign: "right"
-  },
-  summaryRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 14,
-    minHeight: 46,
-    paddingHorizontal: 10,
-    paddingVertical: 8
-  },
-  summaryValue: {
-    color: colors.text,
-    fontSize: 24,
-    fontWeight: "700",
-    lineHeight: 30,
-    minWidth: 40
-  },
-  summaryTitle: {
-    color: colors.text,
-    fontSize: 17,
-    fontWeight: "700",
-    lineHeight: 23,
-    paddingBottom: 6,
-    paddingHorizontal: 10
+    gap: 10,
+    justifyContent: "center",
+    padding: 16
   },
   subtitle: {
     color: colors.muted,
-    fontSize: 15,
-    lineHeight: 21
+    fontSize: 14,
+    lineHeight: 20
   },
   title: {
     color: colors.text,
-    fontSize: 23,
+    fontSize: 20,
     fontWeight: "700",
-    lineHeight: 29
+    lineHeight: 26
   }
 });
