@@ -173,12 +173,20 @@ export function MapScreen({ navigation }: Props) {
             <View style={[sharedStyles.card, styles.summaryCard]}>
               <Text style={styles.summaryTitle}>Tu colección en libertad</Text>
               <SummaryRow
-                label={pluralize(summary.speciesCount, "especie vista", "especies vistas")}
+                label={pluralize(
+                  summary.speciesCount,
+                  "especie vista",
+                  "especies vistas"
+                )}
                 value={summary.speciesCount}
               />
               <View style={styles.summaryDivider} />
               <SummaryRow
-                label={pluralize(summary.encountersCount, "avistamiento", "avistamientos")}
+                label={pluralize(
+                  summary.encountersCount,
+                  "avistamiento",
+                  "avistamientos"
+                )}
                 value={summary.encountersCount}
               />
               <View style={styles.summaryDivider} />

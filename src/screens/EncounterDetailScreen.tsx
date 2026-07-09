@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateField } from "../components/DateField";
+import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
 import { isValidDateSeen } from "../lib/date";
 import { supabase } from "../lib/supabase";
 import { RootTabParamList } from "../navigation/AppNavigator";
@@ -415,26 +416,30 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
                     onChange={setDateSeen}
                     value={dateSeen}
                   />
-                  <View style={styles.locationActions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={isLocating || isSaving}
-                      onPress={handleUseCurrentLocation}
-                      style={({ pressed }) => [
-                        styles.cancelButton,
-                        pressed || isLocating ? styles.pressed : undefined
-                      ]}
-                    >
-                      <Text style={styles.cancelButtonText}>
-                        {isLocating
-                          ? "Obteniendo ubicación..."
-                          : "Usar ubicación actual"}
-                      </Text>
-                    </Pressable>
-                    {locationStatus ? (
-                      <Text style={styles.locationStatus}>{locationStatus}</Text>
-                    ) : null}
-                  </View>
+                  {ENABLE_CURRENT_LOCATION_CAPTURE ? (
+                    <View style={styles.locationActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={isLocating || isSaving}
+                        onPress={handleUseCurrentLocation}
+                        style={({ pressed }) => [
+                          styles.cancelButton,
+                          pressed || isLocating ? styles.pressed : undefined
+                        ]}
+                      >
+                        <Text style={styles.cancelButtonText}>
+                          {isLocating
+                            ? "Obteniendo ubicación..."
+                            : "Usar ubicación actual"}
+                        </Text>
+                      </Pressable>
+                      {locationStatus ? (
+                        <Text style={styles.locationStatus}>
+                          {locationStatus}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
                   <View style={styles.editActions}>
                     <Pressable
                       accessibilityRole="button"

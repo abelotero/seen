@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateField } from "../components/DateField";
+import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
 import { formatDateForSupabase, isValidDateSeen } from "../lib/date";
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
@@ -515,24 +516,28 @@ export function RegisterScreen({ navigation, route }: Props) {
             value={dateSeen}
           />
 
-          <View style={styles.locationActions}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={isLocating}
-              onPress={handleUseCurrentLocation}
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                pressed || isLocating ? styles.pressed : undefined
-              ]}
-            >
-              <Text style={styles.secondaryButtonText}>
-                {isLocating ? "Obteniendo ubicación..." : "Usar ubicación actual"}
-              </Text>
-            </Pressable>
-            {locationStatus ? (
-              <Text style={styles.locationStatus}>{locationStatus}</Text>
-            ) : null}
-          </View>
+          {ENABLE_CURRENT_LOCATION_CAPTURE ? (
+            <View style={styles.locationActions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isLocating}
+                onPress={handleUseCurrentLocation}
+                style={({ pressed }) => [
+                  styles.secondaryButton,
+                  pressed || isLocating ? styles.pressed : undefined
+                ]}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  {isLocating
+                    ? "Obteniendo ubicación..."
+                    : "Usar ubicación actual"}
+                </Text>
+              </Pressable>
+              {locationStatus ? (
+                <Text style={styles.locationStatus}>{locationStatus}</Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
 
         {errorMessage ? (
