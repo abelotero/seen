@@ -14,10 +14,16 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateField } from "../components/DateField";
+import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
 import { formatDateForSupabase, isValidDateSeen } from "../lib/date";
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
+import {
+  getTaxonDisplayName,
+  getTaxonSubtitle,
+  taxonBaseSelect
+} from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -140,9 +146,7 @@ export function RegisterScreen({ navigation, route }: Props) {
 
       const taxonResponse = await supabase
         .from("taxa")
-        .select(
-          "taxon_id, common_name_es, common_name_en, scientific_name, subcategory_es, difficulty_label_es, seen_score"
-        )
+        .select(taxonBaseSelect)
         .eq("taxon_id", taxonId)
         .maybeSingle();
 
@@ -438,20 +442,22 @@ export function RegisterScreen({ navigation, route }: Props) {
                     onPress={() => handleSelectTaxon(taxon)}
                     style={({ pressed }) => [
                       sharedStyles.card,
+                      styles.taxonCard,
                       pressed ? styles.pressed : undefined
                     ]}
                   >
-                    <Text style={styles.name}>
-                      {taxon.common_name_es ?? "Especie sin nombre"}
-                    </Text>
-                    <Text style={sharedStyles.hint}>
-                      {[taxon.subcategory_es, taxon.difficulty_label_es]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </Text>
-                    <Text style={styles.score}>
-                      Seen Score: +{taxon.seen_score ?? 0}
-                    </Text>
+                    <TaxonImage taxon={taxon} taxonId={taxon.taxon_id} />
+                    <View style={styles.taxonCardText}>
+                      <Text style={styles.name}>
+                        {getTaxonDisplayName(taxon, taxon.taxon_id)}
+                      </Text>
+                      <Text style={sharedStyles.hint}>
+                        {getTaxonSubtitle(taxon)}
+                      </Text>
+                      <Text style={styles.score}>
+                        Seen Score: +{taxon.seen_score ?? 0}
+                      </Text>
+                    </View>
                   </Pressable>
                 ))}
               </View>
@@ -462,17 +468,20 @@ export function RegisterScreen({ navigation, route }: Props) {
         {selectedTaxon ? (
           <View style={[sharedStyles.card, styles.selectedSummary]}>
             <Text style={styles.sectionLabel}>Especie seleccionada</Text>
-            <Text style={styles.name}>
-              {selectedTaxon.common_name_es ?? "Especie sin nombre"}
-            </Text>
-            <Text style={sharedStyles.hint}>
-              {[selectedTaxon.subcategory_es, selectedTaxon.difficulty_label_es]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
-            <Text style={styles.score}>
-              Seen Score: +{selectedTaxon.seen_score ?? 0}
-            </Text>
+            <View style={styles.taxonCard}>
+              <TaxonImage taxon={selectedTaxon} taxonId={selectedTaxon.taxon_id} />
+              <View style={styles.taxonCardText}>
+                <Text style={styles.name}>
+                  {getTaxonDisplayName(selectedTaxon, selectedTaxon.taxon_id)}
+                </Text>
+                <Text style={sharedStyles.hint}>
+                  {getTaxonSubtitle(selectedTaxon)}
+                </Text>
+                <Text style={styles.score}>
+                  Seen Score: +{selectedTaxon.seen_score ?? 0}
+                </Text>
+              </View>
+            </View>
             <Pressable
               accessibilityRole="button"
               onPress={handleChangeTaxon}
@@ -603,7 +612,7 @@ function SuccessCard({
 
       <View style={styles.successDetailGroup}>
         <Text style={styles.name}>
-          {encounter.taxon.common_name_es ?? "Especie sin nombre"}
+          {getTaxonDisplayName(encounter.taxon, encounter.taxon.taxon_id)}
         </Text>
         {taxonMeta ? <Text style={sharedStyles.hint}>{taxonMeta}</Text> : null}
         {displayLocation ? (
@@ -759,5 +768,14 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "700",
     lineHeight: 30
+  },
+  taxonCard: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 12
+  },
+  taxonCardText: {
+    flex: 1,
+    gap: 3
   }
 });

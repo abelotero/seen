@@ -8,10 +8,14 @@ export type Taxon = {
   taxon_id: string | number;
   common_name_es: string | null;
   common_name_en: string | null;
+  common_name?: string | null;
   scientific_name: string | null;
   subcategory_es: string | null;
   difficulty_label_es: string | null;
   seen_score: number | null;
+  image_url?: string | null;
+  category?: string | null;
+  conservation_status?: string | null;
   seen_category_es?: string | null;
   iucn_status?: string | null;
   regions?: string[] | string | null;
@@ -58,18 +62,26 @@ export type EncounterWithTaxon = {
     | Pick<
         Taxon,
         | "taxon_id"
+        | "common_name"
+        | "common_name_en"
         | "common_name_es"
+        | "scientific_name"
         | "subcategory_es"
         | "difficulty_label_es"
         | "seen_score"
+        | "image_url"
       >
     | Pick<
         Taxon,
         | "taxon_id"
+        | "common_name"
+        | "common_name_en"
         | "common_name_es"
+        | "scientific_name"
         | "subcategory_es"
         | "difficulty_label_es"
         | "seen_score"
+        | "image_url"
       >[]
     | null;
 };

@@ -1,8 +1,8 @@
 import { supabase } from "./supabase";
+import { taxonBaseSelect } from "./taxa";
 import { Alias, Taxon } from "../types/database";
 
-export const taxonSearchSelect =
-  "taxon_id, common_name_es, common_name_en, scientific_name, subcategory_es, difficulty_label_es, seen_score";
+export const taxonSearchSelect = taxonBaseSelect;
 
 const aliasSearchSelect = "alias_id, alias, language, alias_type, taxon_id";
 

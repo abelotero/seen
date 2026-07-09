@@ -12,7 +12,9 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { TaxonImage } from "../components/TaxonImage";
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
+import { getTaxonDisplayName, getTaxonSubtitle } from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Alias, Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -116,17 +118,20 @@ export function SpeciesScreen({ navigation }: Props) {
             }
             style={({ pressed }) => [
               sharedStyles.card,
+              styles.speciesCard,
               pressed ? styles.pressed : undefined
             ]}
           >
-            <Text style={styles.name}>
-              {item.common_name_es ?? "Especie sin nombre"}
-            </Text>
-            <Text style={sharedStyles.hint}>
-              {[item.subcategory_es, item.difficulty_label_es]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
+            <TaxonImage taxon={item} taxonId={item.taxon_id} />
+            <View style={styles.speciesText}>
+              <Text style={styles.name}>
+                {getTaxonDisplayName(item, item.taxon_id)}
+              </Text>
+              {item.scientific_name ? (
+                <Text style={styles.scientificName}>{item.scientific_name}</Text>
+              ) : null}
+              <Text style={sharedStyles.hint}>{getTaxonSubtitle(item)}</Text>
+            </View>
           </Pressable>
         )}
       />
@@ -156,5 +161,20 @@ const styles = StyleSheet.create({
     fontSize: 16,
     minHeight: 48,
     paddingHorizontal: 14
+  },
+  scientificName: {
+    color: colors.muted,
+    fontSize: 13,
+    fontStyle: "italic",
+    lineHeight: 18
+  },
+  speciesCard: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 12
+  },
+  speciesText: {
+    flex: 1,
+    gap: 3
   }
 });

@@ -15,7 +15,14 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { TaxonImage } from "../components/TaxonImage";
 import { supabase } from "../lib/supabase";
+import {
+  getTaxonDisplayName,
+  getTaxonFromRelation,
+  getTaxonSubtitle,
+  taxonBaseSelect
+} from "../lib/taxa";
 import {
   CollectionTaxon,
   EncounterWithTaxon,
@@ -107,7 +114,7 @@ export function ProfileScreen() {
       supabase
         .from("encounters")
         .select(
-          "encounter_id, user_id, taxon_id, location_name, country, date_seen, created_at, taxa(taxon_id, common_name_es, subcategory_es, difficulty_label_es, seen_score)"
+          `encounter_id, user_id, taxon_id, location_name, country, date_seen, created_at, taxa(${taxonBaseSelect})`
         )
         .eq("user_id", user.id)
         .order("date_seen", { ascending: false })
@@ -499,27 +506,24 @@ function ProfileSection({
 }
 
 function RecentSpeciesCard({ encounter }: { encounter: RecentSpecies }) {
-  const taxon = Array.isArray(encounter.taxa)
-    ? encounter.taxa[0]
-    : encounter.taxa;
+  const taxon = getTaxonFromRelation(encounter.taxa);
   const displayLocation = [encounter.location_name, encounter.country]
     .filter(Boolean)
     .join(", ");
 
   return (
-    <View style={sharedStyles.card}>
-      <Text style={styles.itemName}>
-        {taxon?.common_name_es ?? "Especie sin nombre"}
-      </Text>
-      <Text style={sharedStyles.hint}>
-        {[taxon?.subcategory_es, taxon?.difficulty_label_es]
-          .filter(Boolean)
-          .join(" · ")}
-      </Text>
-      {displayLocation ? (
-        <Text style={styles.itemDetail}>{displayLocation}</Text>
-      ) : null}
-      <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
+    <View style={[sharedStyles.card, styles.recentSpeciesCard]}>
+      <TaxonImage taxon={taxon} taxonId={encounter.taxon_id} />
+      <View style={styles.recentSpeciesText}>
+        <Text style={styles.itemName}>
+          {getTaxonDisplayName(taxon, encounter.taxon_id)}
+        </Text>
+        <Text style={sharedStyles.hint}>{getTaxonSubtitle(taxon)}</Text>
+        {displayLocation ? (
+          <Text style={styles.itemDetail}>{displayLocation}</Text>
+        ) : null}
+        <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
+      </View>
     </View>
   );
 }
@@ -958,6 +962,15 @@ const styles = StyleSheet.create({
     height: 7,
     marginTop: 8,
     overflow: "hidden"
+  },
+  recentSpeciesCard: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 12
+  },
+  recentSpeciesText: {
+    flex: 1,
+    gap: 3
   },
   scoreCard: {
     gap: 6

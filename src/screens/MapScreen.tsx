@@ -11,7 +11,14 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { TaxonImage } from "../components/TaxonImage";
 import { supabase } from "../lib/supabase";
+import {
+  getTaxonDisplayName,
+  getTaxonFromRelation,
+  getTaxonSubtitle,
+  taxonBaseSelect
+} from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { EncounterWithTaxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -72,7 +79,7 @@ export function MapScreen({ navigation }: Props) {
     const { data, error } = await supabase
       .from("encounters")
       .select(
-        "encounter_id, user_id, taxon_id, location_name, country, date_seen, latitude, longitude, created_at, taxa(taxon_id, common_name_es, subcategory_es, difficulty_label_es, seen_score)"
+        `encounter_id, user_id, taxon_id, location_name, country, date_seen, latitude, longitude, created_at, taxa(${taxonBaseSelect})`
       )
       .eq("user_id", user.id)
       .order("date_seen", { ascending: false })
@@ -303,19 +310,19 @@ function EncounterPreview({
   encounter: MapEncounter;
   onOpen: () => void;
 }) {
-  const taxon = Array.isArray(encounter.taxa)
-    ? encounter.taxa[0]
-    : encounter.taxa;
+  const taxon = getTaxonFromRelation(encounter.taxa);
   const displayLocation = [encounter.location_name, encounter.country]
     .filter(Boolean)
     .join(", ");
 
   return (
     <View style={styles.previewCard}>
+      <TaxonImage taxon={taxon} taxonId={encounter.taxon_id} />
       <View style={styles.previewText}>
         <Text style={styles.name}>
-          {taxon?.common_name_es ?? "Especie sin nombre"}
+          {getTaxonDisplayName(taxon, encounter.taxon_id)}
         </Text>
+        <Text style={sharedStyles.hint}>{getTaxonSubtitle(taxon)}</Text>
         {displayLocation ? (
           <Text style={styles.place}>{displayLocation}</Text>
         ) : null}
@@ -470,11 +477,13 @@ const styles = StyleSheet.create({
     opacity: 0.78
   },
   previewCard: {
+    alignItems: "center",
     backgroundColor: colors.card,
     borderColor: colors.border,
     borderRadius: 8,
     borderWidth: 1,
     bottom: 16,
+    flexDirection: "row",
     gap: 12,
     left: 16,
     padding: 14,
@@ -482,6 +491,7 @@ const styles = StyleSheet.create({
     right: 16
   },
   previewText: {
+    flex: 1,
     gap: 4
   },
   screen: {

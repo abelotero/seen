@@ -11,7 +11,9 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { TaxonImage } from "../components/TaxonImage";
 import { supabase } from "../lib/supabase";
+import { getTaxonDisplayName } from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -151,8 +153,9 @@ export function SpeciesDetailScreen({ navigation, route }: Props) {
         ) : taxon ? (
           <>
             <View style={styles.header}>
+              <TaxonImage size="large" taxon={taxon} taxonId={taxon.taxon_id} />
               <Text style={sharedStyles.title}>
-                {taxon.common_name_es ?? "Especie sin nombre"}
+                {getTaxonDisplayName(taxon, taxon.taxon_id)}
               </Text>
               {taxon.scientific_name ? (
                 <Text style={styles.scientificName}>{taxon.scientific_name}</Text>

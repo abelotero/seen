@@ -16,9 +16,15 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateField } from "../components/DateField";
+import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
 import { isValidDateSeen } from "../lib/date";
 import { supabase } from "../lib/supabase";
+import {
+  getTaxonDisplayName,
+  getTaxonFromRelation,
+  taxonBaseSelect
+} from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -45,7 +51,10 @@ type EncounterDetail = {
 type EncounterTaxon = Pick<
   Taxon,
   | "taxon_id"
+  | "common_name"
+  | "common_name_en"
   | "common_name_es"
+  | "image_url"
   | "scientific_name"
   | "subcategory_es"
   | "difficulty_label_es"
@@ -86,7 +95,7 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     const { data, error } = await supabase
       .from("encounters")
       .select(
-        "encounter_id, user_id, taxon_id, location_name, country, date_seen, latitude, longitude, place_id, created_at, taxa(taxon_id, common_name_es, scientific_name, subcategory_es, difficulty_label_es, seen_score)"
+        `encounter_id, user_id, taxon_id, location_name, country, date_seen, latitude, longitude, place_id, created_at, taxa(${taxonBaseSelect})`
       )
       .eq("encounter_id", route.params.encounterId)
       .eq("user_id", user.id)
@@ -333,9 +342,7 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     navigation.navigate("Map");
   }
 
-  const taxon = Array.isArray(encounter?.taxa)
-    ? encounter?.taxa[0]
-    : encounter?.taxa;
+  const taxon = getTaxonFromRelation(encounter?.taxa);
 
   return (
     <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
@@ -358,8 +365,13 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
         ) : encounter ? (
           <>
             <View style={styles.header}>
+              <TaxonImage
+                size="large"
+                taxon={taxon}
+                taxonId={encounter.taxon_id}
+              />
               <Text style={sharedStyles.title}>
-                {taxon?.common_name_es ?? "Especie sin nombre"}
+                {getTaxonDisplayName(taxon, encounter.taxon_id)}
               </Text>
               {taxon?.scientific_name ? (
                 <Text style={styles.scientificName}>{taxon.scientific_name}</Text>
