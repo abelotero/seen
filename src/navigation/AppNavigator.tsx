@@ -75,6 +75,7 @@ export function AppNavigator() {
           name="Species"
           component={SpeciesScreen}
           options={{
+            headerShown: false,
             title: "Especies",
             tabBarLabel: ({ color, focused }) => (
               <TabLabel color={color} focused={focused} label="Especies" />

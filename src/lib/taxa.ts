@@ -2,7 +2,7 @@ import { supabase } from "./supabase";
 import { Taxon } from "../types/database";
 
 export const taxonBaseSelect =
-  "taxon_id, common_name, common_name_es, common_name_en, scientific_name, subcategory_es, difficulty_label_es, seen_score, image_url";
+  "taxon_id, common_name, common_name_es, common_name_en, scientific_name, seen_category_es, subcategory_es, difficulty_label_es, seen_score, image_url, category";
 
 export function getTaxonFromRelation<T>(taxa: T | T[] | null | undefined) {
   return Array.isArray(taxa) ? taxa[0] ?? null : taxa ?? null;
