@@ -6,7 +6,7 @@ import { Taxon } from "../types/database";
 import { colors } from "../screens/styles";
 
 type Props = {
-  size?: "large" | "small";
+  size?: "large" | "medium" | "small";
   taxon:
     | Pick<
         Taxon,
@@ -32,7 +32,7 @@ export function TaxonImage({ size = "small", taxon, taxonId }: Props) {
         source={{ uri: imageUrl }}
         style={[
           styles.image,
-          size === "large" ? styles.largeImage : styles.smallImage
+          getImageSizeStyle(size)
         ]}
       />
     );
@@ -42,14 +42,34 @@ export function TaxonImage({ size = "small", taxon, taxonId }: Props) {
     <View
       style={[
         styles.fallback,
-        size === "large" ? styles.largeImage : styles.smallImage
+        getImageSizeStyle(size)
       ]}
     >
-      <Text style={size === "large" ? styles.largeInitial : styles.smallInitial}>
+      <Text
+        style={
+          size === "large"
+            ? styles.largeInitial
+            : size === "medium"
+              ? styles.mediumInitial
+              : styles.smallInitial
+        }
+      >
         {getFallbackInitial(taxon, taxonId)}
       </Text>
     </View>
   );
+}
+
+function getImageSizeStyle(size: NonNullable<Props["size"]>) {
+  if (size === "large") {
+    return styles.largeImage;
+  }
+
+  if (size === "medium") {
+    return styles.mediumImage;
+  }
+
+  return styles.smallImage;
 }
 
 function getFallbackInitial(
@@ -86,6 +106,16 @@ const styles = StyleSheet.create({
   largeInitial: {
     color: colors.text,
     fontSize: 34,
+    fontWeight: "700"
+  },
+  mediumImage: {
+    borderRadius: 8,
+    height: 96,
+    width: 96
+  },
+  mediumInitial: {
+    color: colors.text,
+    fontSize: 28,
     fontWeight: "700"
   },
   smallImage: {

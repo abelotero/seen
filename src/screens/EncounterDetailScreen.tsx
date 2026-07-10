@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateField } from "../components/DateField";
+import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
 import { isValidDateSeen } from "../lib/date";
@@ -383,10 +384,14 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
                 <View style={styles.cardHeaderText}>
                   <InfoRow
                     label="Categoría"
-                    value={[taxon?.subcategory_es, taxon?.difficulty_label_es]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    value={taxon?.subcategory_es}
                   />
+                  {taxon?.difficulty_label_es ? (
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Dificultad</Text>
+                      <DifficultyBadge label={taxon.difficulty_label_es} />
+                    </View>
+                  ) : null}
                   <InfoRow
                     label="Seen Score"
                     value={

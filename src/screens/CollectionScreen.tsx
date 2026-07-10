@@ -13,6 +13,7 @@ import {
 import type { DimensionValue } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DifficultyBadge } from "../components/DifficultyBadge";
 import { supabase } from "../lib/supabase";
 import { CollectionTaxon, Taxon, WildlifeCollection } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -307,14 +308,16 @@ function SlotSection({
                   <Text style={styles.slotName}>
                     {slot.seenTaxa[0]?.common_name_es ?? slot.label}
                   </Text>
-                  <Text style={sharedStyles.hint}>
-                    {[
-                      slot.seenTaxa[0]?.subcategory_es,
-                      slot.seenTaxa[0]?.difficulty_label_es
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
+                  <View style={styles.slotMetaRow}>
+                    {slot.seenTaxa[0]?.subcategory_es ? (
+                      <Text style={sharedStyles.hint}>
+                        {slot.seenTaxa[0].subcategory_es}
+                      </Text>
+                    ) : null}
+                    <DifficultyBadge
+                      label={slot.seenTaxa[0]?.difficulty_label_es}
+                    />
+                  </View>
                 </>
               )}
             </View>
@@ -516,6 +519,12 @@ const styles = StyleSheet.create({
   },
   slotList: {
     gap: 10
+  },
+  slotMetaRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6
   },
   slotName: {
     color: colors.text,

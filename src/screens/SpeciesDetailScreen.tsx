@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { supabase } from "../lib/supabase";
 import { getTaxonDisplayName } from "../lib/taxa";
@@ -164,7 +165,12 @@ export function SpeciesDetailScreen({ navigation, route }: Props) {
 
             <View style={[sharedStyles.card, styles.card]}>
               <InfoRow label="Categoría" value={taxon.subcategory_es} />
-              <InfoRow label="Dificultad" value={taxon.difficulty_label_es} />
+              {taxon.difficulty_label_es ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Dificultad</Text>
+                  <DifficultyBadge label={taxon.difficulty_label_es} />
+                </View>
+              ) : null}
               <InfoRow
                 label="Seen Score"
                 value={taxon.seen_score === null ? null : `+${taxon.seen_score}`}
