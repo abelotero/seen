@@ -13,10 +13,11 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
-import { getTaxonDisplayName, getTaxonSubtitle } from "../lib/taxa";
+import { getTaxonDisplayName } from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
 import { Alias, Taxon } from "../types/database";
 import { colors, sharedStyles } from "./styles";
@@ -341,20 +342,22 @@ export function SpeciesScreen({ navigation }: Props) {
             >
               <TaxonImage size="medium" taxon={item} taxonId={item.taxon_id} />
               <View style={styles.speciesText}>
-                <View style={styles.nameRow}>
-                  <Text numberOfLines={2} style={styles.name}>
-                    {getTaxonDisplayName(item, item.taxon_id)}
-                  </Text>
-                  {isSeen ? <Text style={styles.seenLabel}>Vista</Text> : null}
+                <View style={styles.speciesPrimaryInfo}>
+                  <View style={styles.nameRow}>
+                    <Text numberOfLines={2} style={styles.name}>
+                      {getTaxonDisplayName(item, item.taxon_id)}
+                    </Text>
+                    {isSeen ? <Text style={styles.seenLabel}>Vista</Text> : null}
+                  </View>
+                  <View style={styles.difficultyRow}>
+                    {item.subcategory_es ? (
+                      <Text numberOfLines={1} style={styles.meta}>
+                        {item.subcategory_es}
+                      </Text>
+                    ) : null}
+                    <DifficultyBadge label={item.difficulty_label_es} />
+                  </View>
                 </View>
-                {item.scientific_name ? (
-                  <Text numberOfLines={1} style={styles.scientificName}>
-                    {item.scientific_name}
-                  </Text>
-                ) : null}
-                <Text numberOfLines={1} style={styles.meta}>
-                  {getTaxonSubtitle(item)}
-                </Text>
                 <View style={styles.cardFooter}>
                   <Text numberOfLines={1} style={styles.category}>
                     {item.seen_category_es ?? item.category ?? "Fauna"}
@@ -598,8 +601,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     flexDirection: "row",
     gap: 6,
-    justifyContent: "space-between",
-    marginTop: 5
+    justifyContent: "space-between"
   },
   category: {
     color: colors.accent,
@@ -725,6 +727,12 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     lineHeight: 22
   },
+  difficultyRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6
+  },
   filterChip: {
     alignItems: "center",
     backgroundColor: "#EFEBE5",
@@ -834,12 +842,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     minHeight: 48
   },
-  scientificName: {
-    color: colors.muted,
-    fontSize: 12,
-    fontStyle: "italic",
-    lineHeight: 17
-  },
   seenLabel: {
     backgroundColor: "#E4EADF",
     borderRadius: 8,
@@ -872,10 +874,15 @@ const styles = StyleSheet.create({
   speciesCardSeen: {
     borderColor: "#C9D4C2"
   },
+  speciesPrimaryInfo: {
+    gap: 7
+  },
   speciesText: {
+    alignSelf: "stretch",
     flex: 1,
-    gap: 2,
-    minWidth: 0
+    justifyContent: "space-between",
+    minWidth: 0,
+    paddingVertical: 4
   },
   title: {
     color: colors.text,

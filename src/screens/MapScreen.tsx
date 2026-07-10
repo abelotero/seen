@@ -11,12 +11,12 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { supabase } from "../lib/supabase";
 import {
   getTaxonDisplayName,
   getTaxonFromRelation,
-  getTaxonSubtitle,
   taxonBaseSelect
 } from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
@@ -322,7 +322,12 @@ function EncounterPreview({
         <Text style={styles.name}>
           {getTaxonDisplayName(taxon, encounter.taxon_id)}
         </Text>
-        <Text style={sharedStyles.hint}>{getTaxonSubtitle(taxon)}</Text>
+        <View style={styles.taxonMetaRow}>
+          {taxon?.subcategory_es ? (
+            <Text style={sharedStyles.hint}>{taxon.subcategory_es}</Text>
+          ) : null}
+          <DifficultyBadge label={taxon?.difficulty_label_es} />
+        </View>
         {displayLocation ? (
           <Text style={styles.place}>{displayLocation}</Text>
         ) : null}
@@ -509,6 +514,12 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 14,
     lineHeight: 20
+  },
+  taxonMetaRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6
   },
   title: {
     color: colors.text,

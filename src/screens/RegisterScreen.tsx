@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateField } from "../components/DateField";
+import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
 import { formatDateForSupabase, isValidDateSeen } from "../lib/date";
@@ -21,7 +22,6 @@ import { fetchTaxaSearchData, searchTaxaLocally } from "../lib/searchTaxa";
 import { supabase } from "../lib/supabase";
 import {
   getTaxonDisplayName,
-  getTaxonSubtitle,
   taxonBaseSelect
 } from "../lib/taxa";
 import { RootTabParamList } from "../navigation/AppNavigator";
@@ -451,9 +451,7 @@ export function RegisterScreen({ navigation, route }: Props) {
                       <Text style={styles.name}>
                         {getTaxonDisplayName(taxon, taxon.taxon_id)}
                       </Text>
-                      <Text style={sharedStyles.hint}>
-                        {getTaxonSubtitle(taxon)}
-                      </Text>
+                      <TaxonDifficultyMeta taxon={taxon} />
                       <Text style={styles.score}>
                         Seen Score: +{taxon.seen_score ?? 0}
                       </Text>
@@ -474,9 +472,7 @@ export function RegisterScreen({ navigation, route }: Props) {
                 <Text style={styles.name}>
                   {getTaxonDisplayName(selectedTaxon, selectedTaxon.taxon_id)}
                 </Text>
-                <Text style={sharedStyles.hint}>
-                  {getTaxonSubtitle(selectedTaxon)}
-                </Text>
+                <TaxonDifficultyMeta taxon={selectedTaxon} />
                 <Text style={styles.score}>
                   Seen Score: +{selectedTaxon.seen_score ?? 0}
                 </Text>
@@ -586,12 +582,6 @@ function SuccessCard({
   onRegisterAnother: () => void;
   onViewMap: () => void;
 }) {
-  const taxonMeta = [
-    encounter.taxon.subcategory_es,
-    encounter.taxon.difficulty_label_es
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const displayLocation = [encounter.locationName, encounter.country]
     .filter(Boolean)
     .join(", ");
@@ -614,7 +604,7 @@ function SuccessCard({
         <Text style={styles.name}>
           {getTaxonDisplayName(encounter.taxon, encounter.taxon.taxon_id)}
         </Text>
-        {taxonMeta ? <Text style={sharedStyles.hint}>{taxonMeta}</Text> : null}
+        <TaxonDifficultyMeta taxon={encounter.taxon} />
         {displayLocation ? (
           <Text style={styles.detail}>{displayLocation}</Text>
         ) : null}
@@ -646,6 +636,21 @@ function SuccessCard({
           <Text style={styles.secondaryButtonText}>Registrar otro</Text>
         </Pressable>
       </View>
+    </View>
+  );
+}
+
+function TaxonDifficultyMeta({ taxon }: { taxon: Taxon }) {
+  if (!taxon.subcategory_es && !taxon.difficulty_label_es) {
+    return null;
+  }
+
+  return (
+    <View style={styles.taxonMetaRow}>
+      {taxon.subcategory_es ? (
+        <Text style={sharedStyles.hint}>{taxon.subcategory_es}</Text>
+      ) : null}
+      <DifficultyBadge label={taxon.difficulty_label_es} />
     </View>
   );
 }
@@ -777,5 +782,11 @@ const styles = StyleSheet.create({
   taxonCardText: {
     flex: 1,
     gap: 3
+  },
+  taxonMetaRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6
   }
 });
