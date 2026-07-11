@@ -1,6 +1,6 @@
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   NativeModules,
@@ -49,7 +49,7 @@ const emptyStats: HomeStats = {
   speciesCount: 0
 };
 
-export function MapScreen({ navigation }: Props) {
+export function MapScreen({ navigation, route }: Props) {
   const mapbox = getMapbox();
   const [encounters, setEncounters] = useState<EncounterWithTaxon[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -57,6 +57,9 @@ export function MapScreen({ navigation }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedEncounter, setSelectedEncounter] =
     useState<MapEncounter | null>(null);
+  const [focusedEncounter, setFocusedEncounter] = useState<MapEncounter | null>(
+    null
+  );
 
   const fetchEncounters = useCallback(async () => {
     setIsLoading(true);
@@ -120,6 +123,16 @@ export function MapScreen({ navigation }: Props) {
     }, [fetchEncounters])
   );
 
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        setFocusedEncounter(null);
+        setSelectedEncounter(null);
+      },
+      []
+    )
+  );
+
   const mapEncounters = useMemo(
     () =>
       encounters
@@ -142,6 +155,13 @@ export function MapScreen({ navigation }: Props) {
   );
 
   const cameraCenter = useMemo(() => {
+    if (focusedEncounter) {
+      return [focusedEncounter.longitude, focusedEncounter.latitude] as [
+        number,
+        number
+      ];
+    }
+
     if (mapEncounters.length === 0) {
       return defaultCenter;
     }
@@ -158,7 +178,27 @@ export function MapScreen({ navigation }: Props) {
       totals.longitude / mapEncounters.length,
       totals.latitude / mapEncounters.length
     ] as [number, number];
-  }, [mapEncounters]);
+  }, [focusedEncounter, mapEncounters]);
+
+  useEffect(() => {
+    const focusEncounterId = route.params?.focusEncounterId;
+
+    if (!focusEncounterId || isLoading) {
+      return;
+    }
+
+    const encounter = mapEncounters.find(
+      (item) => String(item.encounter_id) === focusEncounterId
+    );
+
+    if (!encounter) {
+      return;
+    }
+
+    setFocusedEncounter(encounter);
+    setSelectedEncounter(encounter);
+    navigation.setParams({ focusEncounterId: undefined });
+  }, [isLoading, mapEncounters, navigation, route.params?.focusEncounterId]);
 
   function handleOpenDetail(encounter: MapEncounter) {
     if (encounter.encounter_id === undefined) {
@@ -210,7 +250,7 @@ export function MapScreen({ navigation }: Props) {
               >
                 <mapbox.Camera
                   centerCoordinate={cameraCenter}
-                  zoomLevel={mapEncounters.length > 0 ? 3.5 : 1.5}
+                  zoomLevel={focusedEncounter ? 11 : mapEncounters.length > 0 ? 3.5 : 1.5}
                 />
                 {mapEncounters.map((encounter) => (
                   <mapbox.PointAnnotation

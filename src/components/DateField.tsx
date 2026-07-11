@@ -3,6 +3,7 @@ import DateTimePicker, {
 } from "@react-native-community/datetimepicker";
 import { useState } from "react";
 import {
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -23,9 +24,15 @@ type Props = {
   label: string;
   onChange: (value: string) => void;
   value: string;
+  variant?: "default" | "pill";
 };
 
-export function DateField({ label, onChange, value }: Props) {
+export function DateField({
+  label,
+  onChange,
+  value,
+  variant = "default"
+}: Props) {
   const [isPickerVisible, setIsPickerVisible] = useState(false);
   const [pendingDate, setPendingDate] = useState<Date | null>(null);
   const selectedDate = parseDateSeen(value) ?? new Date();
@@ -76,7 +83,7 @@ export function DateField({ label, onChange, value }: Props) {
           onChangeText={onChange}
           placeholder="YYYY-MM-DD"
           placeholderTextColor={colors.muted}
-          style={styles.input}
+          style={[styles.input, variant === "pill" ? styles.pillInput : undefined]}
           value={value}
         />
       </View>
@@ -91,6 +98,7 @@ export function DateField({ label, onChange, value }: Props) {
         onPress={handleOpenPicker}
         style={({ pressed }) => [
           styles.input,
+          variant === "pill" ? styles.pillInput : undefined,
           styles.pressableInput,
           pressed ? styles.pressed : undefined
         ]}
@@ -106,40 +114,61 @@ export function DateField({ label, onChange, value }: Props) {
       </Pressable>
 
       {isPickerVisible ? (
-        <View style={styles.pickerContainer}>
+        Platform.OS === "ios" ? (
+          <Modal
+            animationType="fade"
+            onRequestClose={handleCancelPicker}
+            transparent
+            visible
+          >
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleCancelPicker}
+              style={styles.modalBackdrop}
+            >
+              <Pressable onPress={() => undefined} style={styles.modalCard}>
+                <Text style={styles.modalTitle}>Seleccionar fecha</Text>
+                <DateTimePicker
+                  display="spinner"
+                  locale={DATE_PICKER_LOCALE}
+                  mode="date"
+                  onChange={handleDateChange}
+                  style={styles.iosPicker}
+                  value={pickerDate}
+                />
+                <View style={styles.pickerActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleCancelPicker}
+                    style={({ pressed }) => [
+                      styles.pickerAction,
+                      pressed ? styles.pressed : undefined
+                    ]}
+                  >
+                    <Text style={styles.cancelText}>Cancelar</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleConfirmPicker}
+                    style={({ pressed }) => [
+                      styles.pickerAction,
+                      pressed ? styles.pressed : undefined
+                    ]}
+                  >
+                    <Text style={styles.okText}>Confirmar</Text>
+                  </Pressable>
+                </View>
+              </Pressable>
+            </Pressable>
+          </Modal>
+        ) : (
           <DateTimePicker
-            display={Platform.OS === "ios" ? "spinner" : "default"}
-            locale={Platform.OS === "ios" ? DATE_PICKER_LOCALE : undefined}
+            display="default"
             mode="date"
             onChange={handleDateChange}
-            style={Platform.OS === "ios" ? styles.iosPicker : undefined}
             value={pickerDate}
           />
-          {Platform.OS === "ios" ? (
-            <View style={styles.pickerActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleCancelPicker}
-                style={({ pressed }) => [
-                  styles.pickerAction,
-                  pressed ? styles.pressed : undefined
-                ]}
-              >
-                <Text style={styles.cancelText}>Cerrar</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleConfirmPicker}
-                style={({ pressed }) => [
-                  styles.pickerAction,
-                  pressed ? styles.pressed : undefined
-                ]}
-              >
-                <Text style={styles.okText}>OK</Text>
-              </Pressable>
-            </View>
-          ) : null}
-        </View>
+        )
       ) : null}
     </View>
   );
@@ -181,16 +210,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14
   },
   iosPicker: {
-    height: 150,
-    marginVertical: -8
+    height: 170
   },
-  pickerContainer: {
-    backgroundColor: colors.card,
-    borderColor: colors.border,
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 6
+  modalBackdrop: {
+    alignItems: "center",
+    backgroundColor: "rgba(25, 24, 22, 0.28)",
+    flex: 1,
+    justifyContent: "center",
+    padding: 24
+  },
+  modalCard: {
+    backgroundColor: "#FFFEFC",
+    borderRadius: 18,
+    maxWidth: 420,
+    padding: 18,
+    width: "100%"
+  },
+  modalTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "700",
+    lineHeight: 24,
+    textAlign: "center"
+  },
+  pillInput: {
+    backgroundColor: "#EFEBE5",
+    borderRadius: 26,
+    borderWidth: 0,
+    minHeight: 52,
+    paddingHorizontal: 18
   },
   placeholderText: {
     color: colors.muted

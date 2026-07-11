@@ -13,7 +13,7 @@ import { SpeciesScreen } from "../screens/SpeciesScreen";
 import { colors } from "../screens/styles";
 
 export type RootTabParamList = {
-  Map: undefined;
+  Map: { focusEncounterId?: string } | undefined;
   EncounterDetail: { encounterId: string };
   Species: undefined;
   SpeciesDetail: {
@@ -110,7 +110,9 @@ export function AppNavigator() {
           name="Register"
           component={RegisterScreen}
           options={{
+            headerShown: false,
             title: "Registrar",
+            tabBarStyle: { display: "none" },
             tabBarIcon: () => <PrimaryTabIcon />,
             tabBarIconStyle: styles.primaryTabIconSlot,
             tabBarItemStyle: styles.primaryTabItem,
