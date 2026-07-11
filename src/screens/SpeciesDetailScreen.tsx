@@ -119,7 +119,7 @@ export function SpeciesDetailScreen({ navigation, route }: Props) {
   }
 
   function handleBack() {
-    navigation.navigate("Species");
+    navigation.navigate(route.params.returnTo ?? "Species");
   }
 
   const isSeen = encountersCount > 0;
