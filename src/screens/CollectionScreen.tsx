@@ -1,4 +1,5 @@
-import { useFocusEffect } from "@react-navigation/native";
+import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,6 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DifficultyBadge } from "../components/DifficultyBadge";
 import { supabase } from "../lib/supabase";
+import type { RootTabParamList } from "../navigation/AppNavigator";
 import { CollectionTaxon, Taxon, WildlifeCollection } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
@@ -40,11 +42,23 @@ type CollectionProgress = {
   totalSlots: number;
 };
 
+type CollectionFilter = "all" | "completed" | "inProgress";
+
+const collectionFilters: Array<{
+  label: string;
+  value: CollectionFilter;
+}> = [
+  { label: "Todas", value: "all" },
+  { label: "En progreso", value: "inProgress" },
+  { label: "Completadas", value: "completed" }
+];
+
 export function CollectionScreen() {
   const [collections, setCollections] = useState<CollectionProgress[]>([]);
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(
     null
   );
+  const [activeFilter, setActiveFilter] = useState<CollectionFilter>("all");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -130,6 +144,30 @@ export function CollectionScreen() {
       ) ?? null,
     [collections, selectedCollectionId]
   );
+  const inProgressCount = useMemo(
+    () =>
+      collections.filter(
+        (item) => item.completedSlots > 0 && !item.isCompleted
+      ).length,
+    [collections]
+  );
+  const completedCount = useMemo(
+    () => collections.filter((item) => item.isCompleted).length,
+    [collections]
+  );
+  const filteredCollections = useMemo(() => {
+    if (activeFilter === "inProgress") {
+      return collections.filter(
+        (item) => item.completedSlots > 0 && !item.isCompleted
+      );
+    }
+
+    if (activeFilter === "completed") {
+      return collections.filter((item) => item.isCompleted);
+    }
+
+    return collections;
+  }, [activeFilter, collections]);
 
   if (selectedCollection) {
     return (
@@ -141,28 +179,76 @@ export function CollectionScreen() {
   }
 
   return (
-    <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={sharedStyles.container}
+    >
       <FlatList
-        contentContainerStyle={sharedStyles.content}
-        data={collections}
+        contentContainerStyle={styles.listContent}
+        data={filteredCollections}
         keyExtractor={(item) => String(item.collection.collection_id)}
         ListEmptyComponent={
-          <View style={sharedStyles.card}>
+          <View style={styles.emptyCard}>
             {isLoading ? (
               <ActivityIndicator color={colors.accent} />
             ) : (
-              <Text style={sharedStyles.hint}>
-                {errorMessage ?? "No hay colecciones para mostrar."}
-              </Text>
+              <>
+                <Text style={styles.emptyTitle}>Sin colecciones</Text>
+                <Text style={styles.emptyText}>
+                  {errorMessage ?? getEmptyFilterMessage(activeFilter)}
+                </Text>
+              </>
             )}
           </View>
         }
         ListHeaderComponent={
-          errorMessage ? (
-            <Text accessibilityRole="alert" style={sharedStyles.error}>
-              {errorMessage}
-            </Text>
-          ) : null
+          <View style={styles.listHeader}>
+            <Text style={styles.screenTitle}>Colección</Text>
+
+            <View style={styles.summaryRow}>
+              <SummaryCard count={inProgressCount} label="en progreso" />
+              <SummaryCard
+                accent
+                count={completedCount}
+                label="completadas"
+              />
+            </View>
+
+            <View accessibilityRole="tablist" style={styles.filters}>
+              {collectionFilters.map((filter) => {
+                const isActive = activeFilter === filter.value;
+
+                return (
+                  <Pressable
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isActive }}
+                    key={filter.value}
+                    onPress={() => setActiveFilter(filter.value)}
+                    style={({ pressed }) => [
+                      styles.filterChip,
+                      isActive ? styles.filterChipActive : undefined,
+                      pressed ? styles.pressed : undefined
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterLabel,
+                        isActive ? styles.filterLabelActive : undefined
+                      ]}
+                    >
+                      {filter.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {errorMessage ? (
+              <Text accessibilityRole="alert" style={sharedStyles.error}>
+                {errorMessage}
+              </Text>
+            ) : null}
+          </View>
         }
         refreshControl={
           <RefreshControl
@@ -191,24 +277,65 @@ function CollectionCard({
   item: CollectionProgress;
   onPress: () => void;
 }) {
+  const percentage = Math.round(item.progressRatio * 100);
+  const progressWidth = `${percentage}%` as DimensionValue;
+  const isAlmostComplete =
+    item.progressRatio >= 0.8 &&
+    item.progressRatio < 1 &&
+    item.pendingCount <= 2;
+
   return (
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
-        sharedStyles.card,
-        styles.card,
+        styles.collectionCard,
+        isAlmostComplete ? styles.collectionCardAlmostComplete : undefined,
+        item.isCompleted ? styles.collectionCardCompleted : undefined,
         pressed ? styles.pressed : undefined
       ]}
     >
-      <Text style={styles.name}>
-        {item.collection.name_es ?? "Colección sin nombre"}
-      </Text>
-      {item.collection.description_es ? (
-        <Text style={sharedStyles.hint}>{item.collection.description_es}</Text>
+      {isAlmostComplete ? (
+        <Text style={styles.almostCompleteLabel}>Casi completada</Text>
       ) : null}
-      <ProgressSummary item={item} />
+      <View style={styles.collectionHeader}>
+        <Text numberOfLines={2} style={styles.name}>
+          {item.collection.name_es ?? "Colección sin nombre"}
+        </Text>
+        <Text style={styles.percentage}>{percentage}%</Text>
+      </View>
+      <Text style={styles.collectionMeta}>
+        {item.completedSlots} de {item.totalSlots} especies vistas
+      </Text>
+      <View style={styles.progressTrack}>
+        <View
+          style={[
+            styles.progressFill,
+            isAlmostComplete ? styles.progressFillAlmostComplete : undefined,
+            { width: progressWidth }
+          ]}
+        />
+      </View>
     </Pressable>
+  );
+}
+
+function SummaryCard({
+  accent = false,
+  count,
+  label
+}: {
+  accent?: boolean;
+  count: number;
+  label: string;
+}) {
+  return (
+    <View style={styles.summaryCard}>
+      <Text style={[styles.summaryCount, accent ? styles.summaryCountAccent : undefined]}>
+        {count}
+      </Text>
+      <Text style={styles.summaryLabel}>{label}</Text>
+    </View>
   );
 }
 
@@ -219,11 +346,16 @@ function CollectionDetail({
   item: CollectionProgress;
   onBack: () => void;
 }) {
+  const navigation =
+    useNavigation<BottomTabNavigationProp<RootTabParamList>>();
   const seenSlots = item.slots.filter((slot) => slot.seenTaxa.length > 0);
   const pendingSlots = item.slots.filter((slot) => slot.seenTaxa.length === 0);
 
   return (
-    <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={sharedStyles.container}
+    >
       <ScrollView contentContainerStyle={sharedStyles.content}>
         <Pressable
           accessibilityRole="button"
@@ -246,9 +378,25 @@ function CollectionDetail({
           <ProgressSummary item={item} />
         </View>
 
-        <SlotSection emptyText="Aún no hay especies vistas." slots={seenSlots} title="Vistas" />
+        <SlotSection
+          emptyText="Aún no hay especies vistas."
+          onOpenTaxon={(taxonId) =>
+            navigation.navigate("SpeciesDetail", {
+              returnTo: "Collection",
+              taxonId: String(taxonId)
+            })
+          }
+          slots={seenSlots}
+          title="Vistas"
+        />
         <SlotSection
           emptyText="No quedan especies pendientes."
+          onOpenTaxon={(taxonId) =>
+            navigation.navigate("SpeciesDetail", {
+              returnTo: "Collection",
+              taxonId: String(taxonId)
+            })
+          }
           showPendingLabel
           slots={pendingSlots}
           title="Pendientes"
@@ -272,20 +420,20 @@ function ProgressSummary({ item }: { item: CollectionProgress }) {
       </View>
       {item.isCompleted ? (
         <Text style={styles.completeText}>Colección completada</Text>
-      ) : (
-        <Text style={sharedStyles.hint}>Pendientes: {item.pendingCount}</Text>
-      )}
+      ) : null}
     </View>
   );
 }
 
 function SlotSection({
   emptyText,
+  onOpenTaxon,
   showPendingLabel = false,
   slots,
   title
 }: {
   emptyText: string;
+  onOpenTaxon: (taxonId: string | number) => void;
   showPendingLabel?: boolean;
   slots: SlotProgress[];
   title: string;
@@ -299,29 +447,48 @@ function SlotSection({
         </View>
       ) : (
         <View style={styles.slotList}>
-          {slots.map((slot) => (
-            <View key={slot.key} style={sharedStyles.card}>
-              {showPendingLabel ? (
-                <Text style={styles.slotName}>{slot.label}</Text>
-              ) : (
-                <>
-                  <Text style={styles.slotName}>
-                    {slot.seenTaxa[0]?.common_name_es ?? slot.label}
-                  </Text>
+          {slots.map((slot) => {
+            const taxon = showPendingLabel ? slot.taxa[0] : slot.seenTaxa[0];
+            const content = (
+              <>
+                <Text style={styles.slotName}>
+                  {taxon?.common_name_es ?? slot.label}
+                </Text>
+                {!showPendingLabel && taxon ? (
                   <View style={styles.slotMetaRow}>
-                    {slot.seenTaxa[0]?.subcategory_es ? (
+                    {taxon.subcategory_es ? (
                       <Text style={sharedStyles.hint}>
-                        {slot.seenTaxa[0].subcategory_es}
+                        {taxon.subcategory_es}
                       </Text>
                     ) : null}
-                    <DifficultyBadge
-                      label={slot.seenTaxa[0]?.difficulty_label_es}
-                    />
+                    <DifficultyBadge label={taxon.difficulty_label_es} />
                   </View>
-                </>
-              )}
-            </View>
-          ))}
+                ) : null}
+              </>
+            );
+
+            if (!taxon) {
+              return (
+                <View key={slot.key} style={sharedStyles.card}>
+                  {content}
+                </View>
+              );
+            }
+
+            return (
+              <Pressable
+                accessibilityRole="button"
+                key={slot.key}
+                onPress={() => onOpenTaxon(taxon.taxon_id)}
+                style={({ pressed }) => [
+                  sharedStyles.card,
+                  pressed ? styles.pressed : undefined
+                ]}
+              >
+                {content}
+              </Pressable>
+            );
+          })}
         </View>
       )}
     </View>
@@ -448,9 +615,60 @@ function sortCollections(left: CollectionProgress, right: CollectionProgress) {
   );
 }
 
+function getEmptyFilterMessage(filter: CollectionFilter) {
+  if (filter === "inProgress") {
+    return "Todavía no hay colecciones en progreso.";
+  }
+
+  if (filter === "completed") {
+    return "Todavía no hay colecciones completadas.";
+  }
+
+  return "No hay colecciones para mostrar.";
+}
+
 const styles = StyleSheet.create({
+  almostCompleteLabel: {
+    color: "#416B55",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0,
+    lineHeight: 14,
+    textTransform: "uppercase"
+  },
   card: {
     gap: 12
+  },
+  collectionCard: {
+    backgroundColor: colors.card,
+    borderColor: "#E9E4DB",
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 11,
+    padding: 16,
+    shadowColor: "#211E19",
+    shadowOffset: { height: 2, width: 0 },
+    shadowOpacity: 0.05,
+    shadowRadius: 7
+  },
+  collectionCardAlmostComplete: {
+    backgroundColor: "#F5F9F5",
+    borderColor: "#BFCFBC"
+  },
+  collectionCardCompleted: {
+    backgroundColor: "#F8FAF7",
+    borderColor: "#CED9C9"
+  },
+  collectionHeader: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "space-between"
+  },
+  collectionMeta: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18
   },
   completeText: {
     color: colors.accent,
@@ -464,11 +682,75 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     lineHeight: 30
   },
+  emptyCard: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: "#E9E4DB",
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 5,
+    justifyContent: "center",
+    minHeight: 130,
+    padding: 22
+  },
+  emptyText: {
+    color: colors.muted,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center"
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 17,
+    fontWeight: "700",
+    lineHeight: 22
+  },
+  filterChip: {
+    alignItems: "center",
+    backgroundColor: "#EFEBE5",
+    borderRadius: 22,
+    justifyContent: "center",
+    minHeight: 40,
+    paddingHorizontal: 17
+  },
+  filterChipActive: {
+    backgroundColor: "#1D1D1D"
+  },
+  filterLabel: {
+    color: "#8A867F",
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18
+  },
+  filterLabelActive: {
+    color: "#FFFFFF"
+  },
+  filters: {
+    flexDirection: "row",
+    gap: 9
+  },
+  listContent: {
+    gap: 12,
+    paddingBottom: 24,
+    paddingHorizontal: 16,
+    paddingTop: 14
+  },
+  listHeader: {
+    gap: 16,
+    paddingBottom: 4
+  },
   name: {
     color: colors.text,
+    flex: 1,
     fontSize: 18,
     fontWeight: "700",
     lineHeight: 24
+  },
+  percentage: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 22
   },
   pressed: {
     opacity: 0.75
@@ -481,6 +763,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     height: "100%"
   },
+  progressFillAlmostComplete: {
+    backgroundColor: "#3D674F"
+  },
   progressLabel: {
     color: colors.text,
     fontSize: 15,
@@ -492,6 +777,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     height: 7,
     overflow: "hidden"
+  },
+  screenTitle: {
+    color: colors.text,
+    fontSize: 30,
+    fontWeight: "700",
+    lineHeight: 36
   },
   secondaryButton: {
     alignItems: "center",
@@ -531,5 +822,39 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
     lineHeight: 22
+  },
+  summaryCard: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: "#EBE6DE",
+    borderRadius: 8,
+    borderWidth: 1,
+    flex: 1,
+    gap: 3,
+    justifyContent: "center",
+    minHeight: 94,
+    padding: 14,
+    shadowColor: "#211E19",
+    shadowOffset: { height: 2, width: 0 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6
+  },
+  summaryCount: {
+    color: colors.text,
+    fontSize: 28,
+    fontWeight: "700",
+    lineHeight: 33
+  },
+  summaryCountAccent: {
+    color: "#41634F"
+  },
+  summaryLabel: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18
+  },
+  summaryRow: {
+    flexDirection: "row",
+    gap: 12
   }
 });

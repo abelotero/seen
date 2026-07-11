@@ -16,7 +16,10 @@ export type RootTabParamList = {
   Map: undefined;
   EncounterDetail: { encounterId: string };
   Species: undefined;
-  SpeciesDetail: { taxonId: string };
+  SpeciesDetail: {
+    taxonId: string;
+    returnTo?: "Collection" | "Species";
+  };
   Register: { taxonId?: string } | undefined;
   Collection: undefined;
   Profile: undefined;
@@ -118,6 +121,7 @@ export function AppNavigator() {
           name="Collection"
           component={CollectionScreen}
           options={{
+            headerShown: false,
             title: "Colección",
             tabBarIcon: ({ color, focused }) => (
               <TabIcon color={color} focused={focused} name="collection" />
