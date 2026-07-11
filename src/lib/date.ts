@@ -38,3 +38,22 @@ export function parseDateSeen(value: string): Date | null {
 export function isValidDateSeen(value: string): boolean {
   return parseDateSeen(value) !== null;
 }
+
+export function isDateSeenAfterLocalToday(
+  value: string,
+  now = new Date()
+): boolean {
+  const parsedDate = parseDateSeen(value);
+
+  if (!parsedDate) {
+    return false;
+  }
+
+  const localToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+
+  return parsedDate.getTime() > localToday.getTime();
+}

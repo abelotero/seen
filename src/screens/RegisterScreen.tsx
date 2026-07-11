@@ -22,7 +22,11 @@ import { DateField } from "../components/DateField";
 import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
-import { formatDateForSupabase, isValidDateSeen } from "../lib/date";
+import {
+  formatDateForSupabase,
+  isDateSeenAfterLocalToday,
+  isValidDateSeen
+} from "../lib/date";
 import {
   fetchTaxaSearchData,
   normalizeSearchText,
@@ -154,6 +158,40 @@ export function RegisterScreen({ navigation, route }: Props) {
       }
     }, [route.params?.taxonId])
   );
+
+  useEffect(() => {
+    const latitude = route.params?.latitude;
+    const longitude = route.params?.longitude;
+
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return;
+    }
+
+    setStep(1);
+    setQuery("");
+    setResults([]);
+    setSelectedTaxon(null);
+    setSavedEncounter(null);
+    setOriginTaxonId(null);
+    setErrorMessage(null);
+    setLocationStatus("Ubicación añadida desde el mapa");
+    setLocationName(route.params?.locationName?.trim() ?? "");
+    setCountry(route.params?.country?.trim() ?? "");
+    setCoordinates({ latitude: Number(latitude), longitude: Number(longitude) });
+    navigation.setParams({
+      country: undefined,
+      latitude: undefined,
+      locationName: undefined,
+      longitude: undefined,
+      taxonId: undefined
+    });
+  }, [
+    navigation,
+    route.params?.country,
+    route.params?.latitude,
+    route.params?.locationName,
+    route.params?.longitude
+  ]);
 
   useEffect(() => {
     const taxonId = route.params?.taxonId;
@@ -399,6 +437,11 @@ export function RegisterScreen({ navigation, route }: Props) {
 
     if (!isValidDateSeen(dateSeen)) {
       setErrorMessage("Introduce una fecha válida.");
+      return;
+    }
+
+    if (isDateSeenAfterLocalToday(dateSeen)) {
+      setErrorMessage("La fecha no puede ser posterior a hoy.");
       return;
     }
 

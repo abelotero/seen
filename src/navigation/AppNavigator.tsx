@@ -20,7 +20,15 @@ export type RootTabParamList = {
     taxonId: string;
     returnTo?: "Collection" | "Species";
   };
-  Register: { taxonId?: string } | undefined;
+  Register:
+    | {
+        country?: string;
+        latitude?: number;
+        locationName?: string;
+        longitude?: number;
+        taxonId?: string;
+      }
+    | undefined;
   Collection: undefined;
   Profile: undefined;
 };
@@ -65,6 +73,7 @@ export function AppNavigator() {
           name="Map"
           component={MapScreen}
           options={{
+            headerShown: false,
             title: "Mapa",
             tabBarIcon: ({ color, focused }) => (
               <TabIcon color={color} focused={focused} name="map" />
