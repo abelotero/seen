@@ -65,6 +65,7 @@ export function AppNavigator() {
           name="Map"
           component={MapScreen}
           options={{
+            headerShown: false,
             title: "Mapa",
             tabBarIcon: ({ color, focused }) => (
               <TabIcon color={color} focused={focused} name="map" />
