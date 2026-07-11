@@ -19,7 +19,7 @@ import { DateField } from "../components/DateField";
 import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
-import { isValidDateSeen } from "../lib/date";
+import { isDateSeenAfterLocalToday, isValidDateSeen } from "../lib/date";
 import { supabase } from "../lib/supabase";
 import {
   getTaxonDisplayName,
@@ -264,6 +264,11 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
 
     if (!isValidDateSeen(dateSeen)) {
       setErrorMessage("Introduce una fecha válida.");
+      return;
+    }
+
+    if (isDateSeenAfterLocalToday(dateSeen)) {
+      setErrorMessage("La fecha no puede ser posterior a hoy.");
       return;
     }
 

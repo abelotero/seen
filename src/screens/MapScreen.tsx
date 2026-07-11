@@ -1,5 +1,6 @@
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { useFocusEffect } from "@react-navigation/native";
+import * as Location from "expo-location";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ElementRef } from "react";
 import {
@@ -12,7 +13,6 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { supabase } from "../lib/supabase";
 import {
@@ -34,8 +34,15 @@ type MapEncounter = EncounterWithTaxon & {
 
 type MapStats = {
   countriesCount: number;
-  encountersCount: number;
+  seenScore: number;
   speciesCount: number;
+};
+
+type PendingMapRegistration = {
+  coordinates: [number, number];
+  country: string;
+  isLoading: boolean;
+  locationName: string;
 };
 
 type MapCameraRef = {
@@ -54,6 +61,18 @@ type ShapeSourcePressEvent = Parameters<
 >[0];
 
 const defaultCenter: [number, number] = [-3.7038, 40.4168];
+const globeCameraPadding = {
+  paddingBottom: 0,
+  paddingLeft: 0,
+  paddingRight: 0,
+  paddingTop: 52
+};
+const neutralCameraPadding = {
+  paddingBottom: 0,
+  paddingLeft: 0,
+  paddingRight: 0,
+  paddingTop: 0
+};
 const mapboxAccessToken = process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN;
 let cachedMapbox: MapboxModule | null | undefined;
 let isMapboxLoggerConfigured = false;
@@ -66,11 +85,21 @@ export function MapScreen({ navigation, route }: Props) {
   const hasSetInitialCamera = useRef(false);
   const mapDidLoad = useRef(false);
   const mapFailureTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentZoom = useRef(1.25);
+  const lastClusterTap = useRef<{
+    coordinates: [number, number];
+    timestamp: number;
+  } | null>(null);
+  const lastMapLongPress = useRef(0);
   const [encounters, setEncounters] = useState<EncounterWithTaxon[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [mapLoadFailed, setMapLoadFailed] = useState(false);
   const [mapRenderKey, setMapRenderKey] = useState(0);
+  const [pendingRegistration, setPendingRegistration] =
+    useState<PendingMapRegistration | null>(null);
+  const [showPlaceLabels, setShowPlaceLabels] = useState(false);
+  const [isGlobeView, setIsGlobeView] = useState(true);
   const [selectedEncounter, setSelectedEncounter] =
     useState<MapEncounter | null>(null);
   const [focusedEncounter, setFocusedEncounter] = useState<MapEncounter | null>(
@@ -152,9 +181,16 @@ export function MapScreen({ navigation, route }: Props) {
   );
 
   const mapStats = useMemo<MapStats>(() => {
-    const species = new Set(
-      encounters.map((encounter) => String(encounter.taxon_id))
-    );
+    const uniqueTaxa = new Map<string, number>();
+
+    encounters.forEach((encounter) => {
+      const taxonId = String(encounter.taxon_id);
+
+      if (!uniqueTaxa.has(taxonId)) {
+        const taxon = getTaxonFromRelation(encounter.taxa);
+        uniqueTaxa.set(taxonId, Number(taxon?.seen_score) || 0);
+      }
+    });
     const countries = new Set(
       encounters
         .map((encounter) => encounter.country?.trim().toLocaleLowerCase("es"))
@@ -163,8 +199,11 @@ export function MapScreen({ navigation, route }: Props) {
 
     return {
       countriesCount: countries.size,
-      encountersCount: encounters.length,
-      speciesCount: species.size
+      seenScore: Array.from(uniqueTaxa.values()).reduce(
+        (total, score) => total + score,
+        0
+      ),
+      speciesCount: uniqueTaxa.size
     };
   }, [encounters]);
 
@@ -324,11 +363,27 @@ export function MapScreen({ navigation, route }: Props) {
         const zoomLevel = await sourceRef.current.getClusterExpansionZoom(
           feature
         );
+        const clusterCoordinates: [number, number] = [
+          coordinates[0],
+          coordinates[1]
+        ];
+        const previousTap = lastClusterTap.current;
+        const isSecondTap = Boolean(
+          previousTap &&
+            Date.now() - previousTap.timestamp < 6000 &&
+            coordinatesAreClose(previousTap.coordinates, clusterCoordinates)
+        );
+
+        lastClusterTap.current = isSecondTap
+          ? null
+          : { coordinates: clusterCoordinates, timestamp: Date.now() };
         cameraRef.current?.setCamera({
           animationDuration: 600,
           animationMode: "easeTo",
-          centerCoordinate: [coordinates[0], coordinates[1]],
-          zoomLevel
+          centerCoordinate: clusterCoordinates,
+          zoomLevel: isSecondTap
+            ? zoomLevel
+            : Math.min(zoomLevel, currentZoom.current + 2.25)
         });
       } catch {
         // Keep the current camera if Mapbox cannot resolve the cluster zoom.
@@ -342,9 +397,76 @@ export function MapScreen({ navigation, route }: Props) {
     );
 
     if (encounter) {
+      lastClusterTap.current = null;
       setFocusedEncounter(null);
       setSelectedEncounter(encounter);
     }
+  }
+
+  async function handleMapLongPress(feature: {
+    geometry: { coordinates: number[]; type: string };
+  }) {
+    if (
+      feature.geometry.type !== "Point" ||
+      feature.geometry.coordinates.length < 2
+    ) {
+      return;
+    }
+
+    const coordinates: [number, number] = [
+      feature.geometry.coordinates[0],
+      feature.geometry.coordinates[1]
+    ];
+
+    lastMapLongPress.current = Date.now();
+    setSelectedEncounter(null);
+    setPendingRegistration({
+      coordinates,
+      country: "",
+      isLoading: true,
+      locationName: "Ubicación seleccionada"
+    });
+
+    try {
+      const [address] = await Location.reverseGeocodeAsync({
+        latitude: coordinates[1],
+        longitude: coordinates[0]
+      });
+      const locationName = [
+        address?.city,
+        address?.district,
+        address?.subregion,
+        address?.region,
+        address?.name
+      ].find((value) => Boolean(value?.trim()));
+
+      setPendingRegistration({
+        coordinates,
+        country: address?.country?.trim() ?? "",
+        isLoading: false,
+        locationName: locationName?.trim() || "Ubicación seleccionada"
+      });
+    } catch {
+      setPendingRegistration((current) =>
+        current ? { ...current, isLoading: false } : current
+      );
+    }
+  }
+
+  function handleRegisterAtMapLocation() {
+    if (!pendingRegistration || pendingRegistration.isLoading) {
+      return;
+    }
+
+    const [longitude, latitude] = pendingRegistration.coordinates;
+
+    navigation.navigate("Register", {
+      country: pendingRegistration.country,
+      latitude,
+      locationName: pendingRegistration.locationName,
+      longitude
+    });
+    setPendingRegistration(null);
   }
 
   function handleMapLoadingError() {
@@ -398,21 +520,49 @@ export function MapScreen({ navigation, route }: Props) {
             <>
               <mapbox.MapView
                 attributionEnabled
+                attributionPosition={{
+                  bottom: selectedEncounter || pendingRegistration ? 148 : 8,
+                  right: 8
+                }}
                 gestureSettings={{
                   panEnabled: true,
                   pinchPanEnabled: true,
                   pinchZoomEnabled: true,
                   pitchEnabled: true,
-                  rotateEnabled: true
+                  rotateEnabled: true,
+                  simultaneousRotateAndPinchZoomEnabled: true
                 }}
                 key={mapRenderKey}
                 logoEnabled
+                logoPosition={{
+                  bottom: selectedEncounter || pendingRegistration ? 148 : 8,
+                  left: 8
+                }}
                 maxPitch={60}
                 onDidFinishLoadingMap={handleMapLoaded}
                 onMapLoadingError={handleMapLoadingError}
+                onCameraChanged={(state) => {
+                  currentZoom.current = state.properties.zoom;
+                  const shouldShowLabels = state.properties.zoom >= 4.5;
+                  const shouldUseGlobeLayout = state.properties.zoom < 3;
+                  setShowPlaceLabels((current) =>
+                    current === shouldShowLabels ? current : shouldShowLabels
+                  );
+                  setIsGlobeView((current) =>
+                    current === shouldUseGlobeLayout
+                      ? current
+                      : shouldUseGlobeLayout
+                  );
+                }}
+                onLongPress={handleMapLongPress}
                 onPress={() => {
+                  if (Date.now() - lastMapLongPress.current < 1000) {
+                    return;
+                  }
+
                   setFocusedEncounter(null);
                   setSelectedEncounter(null);
+                  setPendingRegistration(null);
                 }}
                 pitchEnabled
                 projection="globe"
@@ -420,7 +570,7 @@ export function MapScreen({ navigation, route }: Props) {
                 scaleBarEnabled={false}
                 scrollEnabled
                 style={styles.map}
-                styleURL={mapbox.StyleURL.Outdoors}
+                styleURL="mapbox://styles/mapbox/standard"
                 zoomEnabled
               >
                 <mapbox.Camera
@@ -431,15 +581,32 @@ export function MapScreen({ navigation, route }: Props) {
                     centerCoordinate: defaultCenter,
                     zoomLevel: 1.25
                   }}
+                  padding={
+                    isGlobeView ? globeCameraPadding : neutralCameraPadding
+                  }
                 />
                 <mapbox.Atmosphere
                   style={{
-                    color: "#DDE4E0",
-                    highColor: "#F7F6F2",
-                    horizonBlend: 0.08,
-                    spaceColor: "#F7F6F2",
+                    color: "#D5DED8",
+                    highColor: "#F5F3EE",
+                    horizonBlend: 0.1,
+                    spaceColor: "#F5F3EE",
                     starIntensity: 0
                   }}
+                />
+                <mapbox.StyleImport
+                  config={{
+                    lightPreset: "day",
+                    show3dBuildings: false,
+                    show3dObjects: false,
+                    showPlaceLabels,
+                    showPointOfInterestLabels: showPlaceLabels,
+                    showRoadLabels: showPlaceLabels,
+                    showTransitLabels: false,
+                    theme: "faded"
+                  }}
+                  existing
+                  id="basemap"
                 />
                 <mapbox.ShapeSource
                   cluster
@@ -454,9 +621,19 @@ export function MapScreen({ navigation, route }: Props) {
                 >
                   <mapbox.CircleLayer
                     filter={["has", "point_count"]}
+                    id="encounter-cluster-halo"
+                    style={{
+                      circleBlur: 0.45,
+                      circleColor: "rgba(31, 34, 31, 0.24)",
+                      circleRadius: 28
+                    }}
+                  />
+                  <mapbox.CircleLayer
+                    filter={["has", "point_count"]}
                     id="encounter-clusters"
                     style={{
-                      circleColor: "rgba(29, 32, 29, 0.9)",
+                      circleBlur: 0.04,
+                      circleColor: "rgba(32, 34, 31, 0.92)",
                       circleRadius: [
                         "step",
                         ["get", "point_count"],
@@ -481,9 +658,18 @@ export function MapScreen({ navigation, route }: Props) {
                   />
                   <mapbox.CircleLayer
                     filter={["!", ["has", "point_count"]]}
+                    id="encounter-pin-halos"
+                    style={{
+                      circleBlur: 0.45,
+                      circleColor: "rgba(32, 34, 31, 0.28)",
+                      circleRadius: 15
+                    }}
+                  />
+                  <mapbox.CircleLayer
+                    filter={["!", ["has", "point_count"]]}
                     id="encounter-pins"
                     style={{
-                      circleColor: "#1D201D",
+                      circleColor: "#20221F",
                       circleRadius: 10,
                       circleStrokeColor: "rgba(255, 255, 255, 0.92)",
                       circleStrokeWidth: 2
@@ -511,9 +697,10 @@ export function MapScreen({ navigation, route }: Props) {
                     ]}
                     id="selected-encounter-ring"
                     style={{
-                      circleColor: "rgba(0, 0, 0, 0)",
-                      circleRadius: 15,
-                      circleStrokeColor: "#789078",
+                      circleBlur: 0.12,
+                      circleColor: "rgba(79, 103, 72, 0.24)",
+                      circleRadius: 16,
+                      circleStrokeColor: "#74856D",
                       circleStrokeWidth: 3
                     }}
                   />
@@ -569,6 +756,14 @@ export function MapScreen({ navigation, route }: Props) {
             setSelectedEncounter(null);
           }}
           onOpen={() => handleOpenDetail(selectedEncounter)}
+        />
+      ) : null}
+
+      {pendingRegistration ? (
+        <MapRegistrationCard
+          location={pendingRegistration}
+          onClose={() => setPendingRegistration(null)}
+          onRegister={handleRegisterAtMapLocation}
         />
       ) : null}
     </View>
@@ -648,13 +843,7 @@ function MapboxFallback({ pinCount }: { pinCount: number }) {
 }
 
 function TopShade() {
-  return (
-    <View pointerEvents="none" style={styles.topShade}>
-      <View style={styles.topShadeStrong} />
-      <View style={styles.topShadeMedium} />
-      <View style={styles.topShadeSoft} />
-    </View>
-  );
+  return <View pointerEvents="none" style={styles.topShade} />;
 }
 
 function StatsOverlay({
@@ -671,7 +860,7 @@ function StatsOverlay({
     >
       <StatPill label="especies" value={stats.speciesCount} />
       <StatPill label="países" value={stats.countriesCount} />
-      <StatPill label="avistamientos" value={stats.encountersCount} />
+      <StatPill label="Seen Score" value={stats.seenScore} />
     </View>
   );
 }
@@ -704,12 +893,23 @@ function EncounterPreview({
     .join(", ");
 
   return (
-    <View style={styles.previewCard}>
+    <Pressable
+      accessibilityHint="Abre el detalle del avistamiento"
+      accessibilityRole="button"
+      onPress={onOpen}
+      style={({ pressed }) => [
+        styles.previewCard,
+        pressed ? styles.previewCardPressed : undefined
+      ]}
+    >
       <Pressable
         accessibilityLabel="Cerrar ficha"
         accessibilityRole="button"
         hitSlop={8}
-        onPress={onClose}
+        onPress={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
         style={({ pressed }) => [
           styles.previewClose,
           pressed ? styles.pressed : undefined
@@ -717,33 +917,91 @@ function EncounterPreview({
       >
         <Text style={styles.previewCloseText}>×</Text>
       </Pressable>
-      <TaxonImage taxon={taxon} taxonId={encounter.taxon_id} />
+      <TaxonImage
+        size="medium"
+        taxon={taxon}
+        taxonId={encounter.taxon_id}
+      />
       <View style={styles.previewText}>
-        <Text style={styles.name}>
+        <Text numberOfLines={2} style={styles.name}>
           {getTaxonDisplayName(taxon, encounter.taxon_id)}
         </Text>
-        <View style={styles.taxonMetaRow}>
-          {taxon?.subcategory_es ? (
-            <Text style={sharedStyles.hint}>{taxon.subcategory_es}</Text>
-          ) : null}
-          <DifficultyBadge label={taxon?.difficulty_label_es} />
-        </View>
-        {displayLocation ? (
-          <Text style={styles.place}>{displayLocation}</Text>
+        {taxon?.scientific_name ? (
+          <Text numberOfLines={1} style={styles.scientificName}>
+            {taxon.scientific_name}
+          </Text>
         ) : null}
-        <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
+        {displayLocation ? (
+          <Text numberOfLines={1} style={styles.place}>
+            {displayLocation}
+          </Text>
+        ) : null}
+        <Text style={styles.previewDate}>
+          {encounter.date_seen ?? "Sin fecha"}
+        </Text>
       </View>
+    </Pressable>
+  );
+}
+
+function MapRegistrationCard({
+  location,
+  onClose,
+  onRegister
+}: {
+  location: PendingMapRegistration;
+  onClose: () => void;
+  onRegister: () => void;
+}) {
+  const locationLabel = [location.locationName, location.country]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: location.isLoading }}
+      disabled={location.isLoading}
+      onPress={onRegister}
+      style={({ pressed }) => [
+        styles.mapRegistrationCard,
+        pressed ? styles.previewCardPressed : undefined
+      ]}
+    >
       <Pressable
+        accessibilityLabel="Cerrar"
         accessibilityRole="button"
-        onPress={onOpen}
-        style={({ pressed }) => [
-          styles.detailButton,
-          pressed ? styles.pressed : undefined
-        ]}
+        hitSlop={8}
+        onPress={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
+        style={styles.previewClose}
       >
-        <Text style={styles.detailButtonText}>Ver detalle</Text>
+        <Text style={styles.previewCloseText}>×</Text>
       </Pressable>
-    </View>
+      <View style={styles.mapRegistrationMarker}>
+        <View style={styles.mapRegistrationMarkerCenter} />
+      </View>
+      <View style={styles.mapRegistrationText}>
+        <Text style={styles.mapRegistrationTitle}>
+          Registrar nuevo avistamiento
+        </Text>
+        <Text numberOfLines={2} style={styles.mapRegistrationLocation}>
+          {location.isLoading ? "Buscando ciudad y país..." : locationLabel}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function coordinatesAreClose(
+  first: [number, number],
+  second: [number, number]
+) {
+  return (
+    Math.abs(first[0] - second[0]) < 8 &&
+    Math.abs(first[1] - second[1]) < 8
   );
 }
 
@@ -752,19 +1010,6 @@ function pluralize(count: number, singular: string, plural: string) {
 }
 
 const styles = StyleSheet.create({
-  detailButton: {
-    alignItems: "center",
-    backgroundColor: colors.accent,
-    borderRadius: 8,
-    justifyContent: "center",
-    minHeight: 42,
-    paddingHorizontal: 14
-  },
-  detailButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "700"
-  },
   emptyOverlay: {
     backgroundColor: colors.card,
     bottom: 24,
@@ -830,7 +1075,7 @@ const styles = StyleSheet.create({
     paddingTop: 16
   },
   map: {
-    backgroundColor: "#F7F6F2",
+    backgroundColor: "#F5F3EE",
     flex: 1
   },
   mapError: {
@@ -848,7 +1093,7 @@ const styles = StyleSheet.create({
     top: 14
   },
   mapShell: {
-    backgroundColor: "#F7F6F2",
+    backgroundColor: "#F5F3EE",
     flex: 1,
     overflow: "hidden"
   },
@@ -864,11 +1109,63 @@ const styles = StyleSheet.create({
     right: 20,
     top: "38%"
   },
+  mapRegistrationCard: {
+    alignItems: "center",
+    backgroundColor: "rgba(250, 249, 246, 0.98)",
+    borderColor: "rgba(255, 255, 255, 0.92)",
+    borderRadius: 22,
+    borderWidth: 1,
+    bottom: 14,
+    flexDirection: "row",
+    gap: 14,
+    left: 14,
+    minHeight: 104,
+    padding: 16,
+    position: "absolute",
+    right: 14,
+    shadowColor: "#151815",
+    shadowOffset: { height: 7, width: 0 },
+    shadowOpacity: 0.14,
+    shadowRadius: 18
+  },
+  mapRegistrationLocation: {
+    color: "#777872",
+    fontSize: 13,
+    lineHeight: 18
+  },
+  mapRegistrationMarker: {
+    alignItems: "center",
+    backgroundColor: "#20221F",
+    borderColor: "#FFFFFF",
+    borderRadius: 24,
+    borderWidth: 2,
+    height: 48,
+    justifyContent: "center",
+    width: 48
+  },
+  mapRegistrationMarkerCenter: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 4,
+    height: 8,
+    width: 8
+  },
+  mapRegistrationText: {
+    flex: 1,
+    gap: 5,
+    minWidth: 0,
+    paddingRight: 22
+  },
+  mapRegistrationTitle: {
+    color: "#20221F",
+    fontSize: 17,
+    fontWeight: "700",
+    lineHeight: 22
+  },
   name: {
     color: colors.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "700",
-    lineHeight: 24
+    lineHeight: 21
   },
   pin: {
     backgroundColor: colors.accent,
@@ -884,30 +1181,32 @@ const styles = StyleSheet.create({
     width: 24
   },
   place: {
-    color: colors.text,
-    fontSize: 15,
-    lineHeight: 21
+    color: "#4F6748",
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 17
   },
   pressed: {
     opacity: 0.78
   },
   previewCard: {
     alignItems: "center",
-    backgroundColor: "rgba(255, 254, 252, 0.96)",
-    borderColor: "rgba(255, 255, 255, 0.86)",
-    borderRadius: 14,
+    backgroundColor: "rgba(250, 249, 246, 0.98)",
+    borderColor: "rgba(255, 255, 255, 0.92)",
+    borderRadius: 22,
     borderWidth: 1,
-    bottom: 16,
+    bottom: 14,
     flexDirection: "row",
-    gap: 12,
-    left: 16,
-    padding: 14,
+    gap: 14,
+    left: 14,
+    minHeight: 122,
+    padding: 13,
     position: "absolute",
-    right: 16,
+    right: 14,
     shadowColor: "#151815",
-    shadowOffset: { height: 5, width: 0 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14
+    shadowOffset: { height: 7, width: 0 },
+    shadowOpacity: 0.14,
+    shadowRadius: 18
   },
   previewClose: {
     alignItems: "center",
@@ -925,12 +1224,23 @@ const styles = StyleSheet.create({
     fontWeight: "300",
     lineHeight: 24
   },
+  previewCardPressed: {
+    opacity: 0.92,
+    transform: [{ scale: 0.995 }]
+  },
   previewText: {
     flex: 1,
-    gap: 4
+    gap: 3,
+    minWidth: 0,
+    paddingRight: 20
+  },
+  previewDate: {
+    color: "#777872",
+    fontSize: 12,
+    lineHeight: 16
   },
   screen: {
-    backgroundColor: "#F7F6F2",
+    backgroundColor: "#F5F3EE",
     flex: 1
   },
   retryButton: {
@@ -949,7 +1259,7 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   statLabel: {
-    color: "rgba(255, 255, 255, 0.78)",
+    color: "rgba(255, 255, 255, 0.72)",
     fontSize: 10,
     fontWeight: "600",
     lineHeight: 13,
@@ -957,29 +1267,39 @@ const styles = StyleSheet.create({
   },
   statPill: {
     alignItems: "center",
-    backgroundColor: "rgba(22, 25, 22, 0.72)",
-    borderColor: "rgba(255, 255, 255, 0.2)",
-    borderRadius: 13,
+    backgroundColor: "rgba(32, 34, 31, 0.38)",
+    borderColor: "rgba(255, 255, 255, 0.34)",
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
     flex: 1,
     justifyContent: "center",
-    minHeight: 58,
-    paddingHorizontal: 7,
-    paddingVertical: 7
+    minHeight: 62,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    shadowColor: "#1C1D1A",
+    shadowOffset: { height: 5, width: 0 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14
   },
   statsOverlay: {
     flexDirection: "row",
-    gap: 8,
+    gap: 9,
     left: 14,
     position: "absolute",
     right: 14
   },
   statValue: {
     color: "#FFFFFF",
-    fontSize: 19,
+    fontSize: 21,
     fontWeight: "700",
-    lineHeight: 23,
+    lineHeight: 25,
     textAlign: "center"
+  },
+  scientificName: {
+    color: "#777872",
+    fontSize: 13,
+    fontStyle: "italic",
+    lineHeight: 17
   },
   stateCard: {
     alignItems: "flex-start",
@@ -1001,23 +1321,16 @@ const styles = StyleSheet.create({
     gap: 6
   },
   topShade: {
-    height: 180,
+    backgroundColor: "rgba(245, 243, 238, 0.34)",
+    height: 92,
     left: 0,
     position: "absolute",
     right: 0,
+    shadowColor: "#F5F3EE",
+    shadowOffset: { height: 28, width: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 32,
     top: 0
-  },
-  topShadeMedium: {
-    backgroundColor: "rgba(18, 24, 20, 0.12)",
-    height: 55
-  },
-  topShadeSoft: {
-    backgroundColor: "rgba(18, 24, 20, 0.05)",
-    flex: 1
-  },
-  topShadeStrong: {
-    backgroundColor: "rgba(18, 24, 20, 0.24)",
-    height: 72
   },
   title: {
     color: colors.text,

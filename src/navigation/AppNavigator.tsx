@@ -20,7 +20,15 @@ export type RootTabParamList = {
     taxonId: string;
     returnTo?: "Collection" | "Species";
   };
-  Register: { taxonId?: string } | undefined;
+  Register:
+    | {
+        country?: string;
+        latitude?: number;
+        locationName?: string;
+        longitude?: number;
+        taxonId?: string;
+      }
+    | undefined;
   Collection: undefined;
   Profile: undefined;
 };
