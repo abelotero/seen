@@ -93,3 +93,117 @@ export type ProfileStats = {
   completed_collections: number;
   seen_score: number;
 };
+
+export type AchievementCategory =
+  | "origin"
+  | "species"
+  | "countries"
+  | "rarity"
+  | "score";
+
+export type AchievementCardVariant =
+  | "origin"
+  | "wildlife_milestone"
+  | "explorer"
+  | "rare_wildlife"
+  | "score";
+
+export type AchievementImageStrategy = "related_taxon" | "fallback" | "none";
+
+export type AchievementRow = {
+  id: string;
+  code: string;
+  category: AchievementCategory;
+  title: string;
+  description: string;
+  threshold: number | null;
+  priority: number;
+  card_variant: AchievementCardVariant;
+  image_strategy: AchievementImageStrategy;
+  share_text: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AchievementInsert = Omit<
+  AchievementRow,
+  "id" | "created_at" | "updated_at" | "is_active" | "priority"
+> & {
+  id?: string;
+  is_active?: boolean;
+  priority?: number;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type AchievementUpdate = Partial<AchievementInsert>;
+
+type EncounterId = Exclude<EncounterWithTaxon["encounter_id"], undefined>;
+
+export type UserAchievementRow = {
+  id: string;
+  user_id: string;
+  achievement_id: string;
+  earned_on: string;
+  earned_at: string;
+  unlocked_at: string;
+  encounter_id: EncounterId | null;
+  taxon_id: Taxon["taxon_id"] | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type UserAchievementInsert = Omit<
+  UserAchievementRow,
+  | "id"
+  | "unlocked_at"
+  | "metadata"
+  | "created_at"
+  | "updated_at"
+> & {
+  id?: string;
+  unlocked_at?: string;
+  metadata?: Record<string, unknown>;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type UserAchievementUpdate = Partial<UserAchievementInsert>;
+
+export type AchievementRelationships = [];
+
+export type UserAchievementRelationships = [
+  {
+    foreignKeyName: "user_achievements_user_id_fkey";
+    columns: ["user_id"];
+    referencedRelation: "users";
+    referencedColumns: ["id"];
+  },
+  {
+    foreignKeyName: "user_achievements_achievement_id_fkey";
+    columns: ["achievement_id"];
+    referencedRelation: "achievements";
+    referencedColumns: ["id"];
+  },
+  {
+    foreignKeyName: "user_achievements_encounter_id_fkey";
+    columns: ["encounter_id"];
+    referencedRelation: "encounters";
+    referencedColumns: ["encounter_id"];
+  },
+  {
+    foreignKeyName: "user_achievements_taxon_id_fkey";
+    columns: ["taxon_id"];
+    referencedRelation: "taxa";
+    referencedColumns: ["taxon_id"];
+  }
+];
+
+export type AchievementRpcFunctions = {
+  refresh_my_achievements: {
+    Args: Record<string, never>;
+    Returns: undefined;
+  };
+};
