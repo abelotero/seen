@@ -146,6 +146,7 @@ export function AppNavigator() {
           name="Profile"
           component={ProfileScreen}
           options={{
+            headerShown: false,
             title: "Perfil",
             tabBarIcon: ({ color, focused }) => (
               <TabIcon color={color} focused={focused} name="profile" />

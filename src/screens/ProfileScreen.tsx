@@ -1,35 +1,38 @@
+import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { useFocusEffect } from "@react-navigation/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { ReactNode, useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Image,
+  ImageBackground,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View
 } from "react-native";
-import type { DimensionValue } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
+import {
+  fetchUserAchievements,
+  RecentUserAchievement
+} from "../lib/achievements";
 import { supabase } from "../lib/supabase";
 import {
   getTaxonDisplayName,
   getTaxonFromRelation,
   taxonBaseSelect
 } from "../lib/taxa";
-import {
-  CollectionTaxon,
-  EncounterWithTaxon,
-  Profile,
-  ProfileStats,
-  WildlifeCollection
-} from "../types/database";
+import { RootTabParamList } from "../navigation/AppNavigator";
+import { EncounterWithTaxon, Profile, ProfileStats } from "../types/database";
 import { colors, sharedStyles } from "./styles";
 
 const emptyStats: ProfileStats = {
@@ -43,25 +46,60 @@ const emptyStats: ProfileStats = {
 const AVATAR_BUCKET = "avatars";
 const ONBOARDING_STORAGE_KEY = "seen:onboarding:v1";
 
-type RecentSpecies = EncounterWithTaxon;
+type Props = BottomTabScreenProps<RootTabParamList, "Profile">;
+type RecentEncounter = EncounterWithTaxon;
 
-type CollectionProgressPreview = {
-  collection: WildlifeCollection;
-  completedSlots: number;
-  progressRatio: number;
-  totalSlots: number;
+type ProfileIdentity = {
+  createdAt: string | null;
+  displayName: string;
 };
 
-type EncounterTaxon = {
-  taxon_id: string | number;
+type AchievementVisual = {
+  accent: string;
+  background: string;
+  overlay: string;
 };
 
-export function ProfileScreen() {
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [recentSpecies, setRecentSpecies] = useState<RecentSpecies[]>([]);
-  const [collectionProgress, setCollectionProgress] = useState<
-    CollectionProgressPreview[]
-  >([]);
+const achievementVisuals: Record<
+  RecentUserAchievement["cardVariant"],
+  AchievementVisual
+> = {
+  explorer: {
+    accent: "#C4D8CF",
+    background: "#163032",
+    overlay: "rgba(9, 29, 31, 0.64)"
+  },
+  origin: {
+    accent: "#D6E5CF",
+    background: "#17251C",
+    overlay: "rgba(11, 25, 16, 0.61)"
+  },
+  rare_wildlife: {
+    accent: "#E7D7A8",
+    background: "#262018",
+    overlay: "rgba(28, 20, 12, 0.65)"
+  },
+  score: {
+    accent: "#C8DFC9",
+    background: "#173426",
+    overlay: "rgba(10, 37, 25, 0.63)"
+  },
+  wildlife_milestone: {
+    accent: "#DFE1C6",
+    background: "#293126",
+    overlay: "rgba(21, 27, 17, 0.59)"
+  }
+};
+
+export function ProfileScreen({ navigation }: Props) {
+  const { width: viewportWidth } = useWindowDimensions();
+  const [identity, setIdentity] = useState<ProfileIdentity>({
+    createdAt: null,
+    displayName: "Seen"
+  });
+  const [recentEncounters, setRecentEncounters] = useState<RecentEncounter[]>([]);
+  const [achievements, setAchievements] = useState<RecentUserAchievement[]>([]);
+  const [activeAchievementIndex, setActiveAchievementIndex] = useState(0);
   const [stats, setStats] = useState<ProfileStats>(emptyStats);
   const [avatarDisplayUrl, setAvatarDisplayUrl] = useState<string | null>(null);
   const [avatarErrorMessage, setAvatarErrorMessage] = useState<string | null>(
@@ -70,12 +108,30 @@ export function ProfileScreen() {
   const [didAvatarFailToLoad, setDidAvatarFailToLoad] = useState(false);
   const [devMessage, setDevMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [achievementErrorMessage, setAchievementErrorMessage] = useState<
+    string | null
+  >(null);
+  const [shareErrorMessage, setShareErrorMessage] = useState<string | null>(
+    null
+  );
+  const [recentErrorMessage, setRecentErrorMessage] = useState<string | null>(
+    null
+  );
+  const [hasStatsData, setHasStatsData] = useState(false);
+  const [hasAuthenticatedUser, setHasAuthenticatedUser] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const achievementCardWidth = Math.max(260, viewportWidth - 56);
+  const achievementSnapInterval = achievementCardWidth + 12;
 
   const fetchProfile = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
+    setAchievementErrorMessage(null);
+    setShareErrorMessage(null);
+    setRecentErrorMessage(null);
+    setHasStatsData(false);
+    setHasAuthenticatedUser(false);
 
     const {
       data: { user },
@@ -84,21 +140,17 @@ export function ProfileScreen() {
 
     if (userError || !user) {
       setErrorMessage(userError?.message ?? "No se encontró la sesión.");
-      setRecentSpecies([]);
-      setCollectionProgress([]);
+      setRecentEncounters([]);
+      setAchievements([]);
       setAvatarDisplayUrl(null);
       setIsLoading(false);
       return;
     }
 
-    const [
-      profileResponse,
-      statsResponse,
-      recentResponse,
-      collectionsResponse,
-      collectionTaxaResponse,
-      encountersResponse
-    ] = await Promise.all([
+    setHasAuthenticatedUser(true);
+
+    const [profileResponse, statsResponse, recentResponse, achievementResponse] =
+      await Promise.all([
       supabase
         .from("profiles")
         .select("user_id, display_name, avatar_url")
@@ -119,29 +171,26 @@ export function ProfileScreen() {
         .eq("user_id", user.id)
         .order("date_seen", { ascending: false })
         .order("created_at", { ascending: false })
-        .limit(12),
-      supabase
-        .from("collections")
-        .select(
-          "collection_id, name_es, description_es, total_slots, sort_order, type"
-        )
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("collection_taxa")
-        .select(
-          "collection_id, taxon_id, slot_key, slot_label_es, sort_order, is_required"
-        )
-        .order("sort_order", { ascending: true }),
-      supabase.from("encounters").select("taxon_id").eq("user_id", user.id)
+        .limit(3),
+      fetchUserAchievements(user.id)
     ]);
+
+    const profileData = profileResponse.data as Profile | null;
+    const displayName = resolveDisplayName({
+      email: user.email,
+      metadata: user.user_metadata,
+      profileName: profileData?.display_name
+    });
+
+    setIdentity({ createdAt: user.created_at ?? null, displayName });
 
     if (profileResponse.error) {
       setErrorMessage(profileResponse.error.message);
       setAvatarDisplayUrl(null);
     } else {
-      const nextProfile = (profileResponse.data as Profile | null) ?? {
+      const nextProfile = profileData ?? {
         avatar_url: null,
-        display_name: user.email ?? "Seen",
+        display_name: displayName,
         user_id: user.id
       };
       const nextAvatarDisplayUrl = createAvatarDisplayUrl(
@@ -149,12 +198,15 @@ export function ProfileScreen() {
         user.id
       );
 
-      setProfile(nextProfile);
       setAvatarDisplayUrl(nextAvatarDisplayUrl);
       setDidAvatarFailToLoad(false);
     }
 
-    if (statsResponse.data) {
+    if (statsResponse.error) {
+      setStats(emptyStats);
+      setErrorMessage((current) => current ?? statsResponse.error.message);
+      setHasStatsData(false);
+    } else if (statsResponse.data) {
       setStats({
         completed_collections:
           Number(statsResponse.data.collections_completed_count) ||
@@ -168,33 +220,27 @@ export function ProfileScreen() {
         species_seen:
           Number(statsResponse.data.taxa_seen_count) || emptyStats.species_seen
       });
+      setHasStatsData(true);
     } else {
       setStats(emptyStats);
+      setHasStatsData(true);
     }
 
     if (recentResponse.error) {
-      setRecentSpecies([]);
+      setRecentEncounters([]);
+      setRecentErrorMessage(recentResponse.error.message);
     } else {
-      setRecentSpecies(
-        dedupeRecentSpecies((recentResponse.data ?? []) as RecentSpecies[])
+      setRecentEncounters(
+        (recentResponse.data ?? []) as RecentEncounter[]
       );
     }
 
-    const collectionError =
-      collectionsResponse.error ??
-      collectionTaxaResponse.error ??
-      encountersResponse.error;
-
-    if (collectionError) {
-      setCollectionProgress([]);
+    if (achievementResponse.error) {
+      setAchievements([]);
+      setAchievementErrorMessage(achievementResponse.error.message);
     } else {
-      setCollectionProgress(
-        buildCollectionPreviews({
-          collectionTaxa: (collectionTaxaResponse.data ?? []) as CollectionTaxon[],
-          collections: (collectionsResponse.data ?? []) as WildlifeCollection[],
-          encounters: (encountersResponse.data ?? []) as EncounterTaxon[]
-        })
-      );
+      setAchievements(achievementResponse.data ?? []);
+      setActiveAchievementIndex(0);
     }
 
     setIsLoading(false);
@@ -213,6 +259,18 @@ export function ProfileScreen() {
   async function handleResetOnboarding() {
     await AsyncStorage.removeItem(ONBOARDING_STORAGE_KEY);
     setDevMessage("Onboarding reseteado. Cierra y vuelve a abrir la app.");
+  }
+
+  async function handleShareAchievement(achievement: RecentUserAchievement) {
+    setShareErrorMessage(null);
+
+    try {
+      await Share.share({
+        message: achievement.shareText
+      });
+    } catch {
+      setShareErrorMessage("No se pudo compartir el logro.");
+    }
   }
 
   async function handleChangeAvatar() {
@@ -294,11 +352,6 @@ export function ProfileScreen() {
         throw updateError;
       }
 
-      setProfile((currentProfile) => ({
-        avatar_url: avatarUrl,
-        display_name: currentProfile?.display_name ?? user.email ?? "Seen",
-        user_id: currentProfile?.user_id ?? user.id
-      }));
       setAvatarDisplayUrl(avatarUrl);
       setDidAvatarFailToLoad(false);
     } catch (error) {
@@ -312,120 +365,247 @@ export function ProfileScreen() {
     }
   }
 
+  const memberSinceYear = getMemberSinceYear(identity.createdAt);
+
   return (
-    <SafeAreaView edges={["left", "right"]} style={sharedStyles.container}>
-      <ScrollView contentContainerStyle={sharedStyles.content}>
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={sharedStyles.container}
+    >
+      <ScrollView contentContainerStyle={styles.profileContent}>
+        <Text style={styles.screenTitle}>Perfil</Text>
         {isLoading ? (
-          <View style={sharedStyles.card}>
-            <ActivityIndicator color={colors.accent} />
+          <ProfileLoadingState />
+        ) : !hasAuthenticatedUser ? (
+          <View style={styles.errorCard}>
+            <Text accessibilityRole="alert" style={sharedStyles.error}>
+              {errorMessage ?? "No se pudo cargar el perfil."}
+            </Text>
+            <Pressable accessibilityRole="button" onPress={fetchProfile}>
+              <Text style={styles.retryText}>Reintentar</Text>
+            </Pressable>
           </View>
         ) : (
           <>
-            <View style={styles.header}>
-              <View style={styles.identityRow}>
+            <View style={styles.profileHeader}>
+              <View style={styles.avatarWrap}>
                 <Avatar
+                  displayName={identity.displayName}
                   hasLoadError={didAvatarFailToLoad}
                   onError={() => setDidAvatarFailToLoad(true)}
-                  profile={profile}
                   uri={avatarDisplayUrl}
                 />
-                <View style={styles.identityText}>
-                  <Text style={styles.name}>
-                    {profile?.display_name ?? "Perfil Seen"}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={isUploadingAvatar}
-                    onPress={handleChangeAvatar}
-                    style={({ pressed }) => [
-                      styles.avatarButton,
-                      pressed || isUploadingAvatar ? styles.pressed : undefined
-                    ]}
-                  >
-                    <Text style={styles.avatarButtonText}>
-                      {isUploadingAvatar
-                        ? "Subiendo..."
-                        : profile?.avatar_url || avatarDisplayUrl
-                          ? "Cambiar foto"
-                          : "Añadir foto"}
-                    </Text>
-                  </Pressable>
-                </View>
+                <Pressable
+                  accessibilityLabel="Cambiar foto"
+                  accessibilityRole="button"
+                  disabled={isUploadingAvatar}
+                  onPress={handleChangeAvatar}
+                  style={({ pressed }) => [
+                    styles.avatarEditButton,
+                    pressed || isUploadingAvatar ? styles.pressed : undefined
+                  ]}
+                >
+                  {isUploadingAvatar ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <CameraGlyph />
+                  )}
+                </Pressable>
               </View>
-              <Text style={styles.subtitle}>
-                Tu colección personal de fauna vista en libertad.
-              </Text>
-              {avatarErrorMessage ? (
-                <Text accessibilityRole="alert" style={sharedStyles.error}>
-                  {avatarErrorMessage}
+              <Text style={styles.profileName}>{identity.displayName}</Text>
+              {memberSinceYear ? (
+                <Text style={styles.memberSince}>
+                  Miembro desde {memberSinceYear}
                 </Text>
               ) : null}
-              {errorMessage ? (
+              {isUploadingAvatar ? (
+                <Text style={styles.uploadStatus}>Subiendo foto...</Text>
+              ) : null}
+            </View>
+
+            {avatarErrorMessage ? (
+              <Text accessibilityRole="alert" style={sharedStyles.error}>
+                {avatarErrorMessage}
+              </Text>
+            ) : null}
+            {errorMessage ? (
+              <View style={styles.errorCard}>
                 <Text accessibilityRole="alert" style={sharedStyles.error}>
                   {errorMessage}
                 </Text>
-              ) : null}
+                <Pressable accessibilityRole="button" onPress={fetchProfile}>
+                  <Text style={styles.retryText}>Reintentar</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {hasStatsData ? (
+              <>
+                <View style={styles.speciesStatCard}>
+                  <Text
+                    adjustsFontSizeToFit
+                    numberOfLines={1}
+                    style={styles.speciesStatValue}
+                  >
+                    {formatProfileNumber(stats.species_seen)}
+                  </Text>
+                  <Text style={styles.speciesStatLabel}>especies vistas</Text>
+                </View>
+
+                <View style={styles.compactStatsRow}>
+                  <CompactStatCard label="países" value={stats.countries_seen} />
+                  <CompactStatCard
+                    label="avistamientos"
+                    value={stats.encounters_count}
+                  />
+                  <CompactStatCard
+                    label="colecciones completadas"
+                    value={stats.completed_collections}
+                  />
+                </View>
+
+                <View style={styles.seenScoreCard}>
+                  <Text style={styles.eyebrow}>Seen Score</Text>
+                  <Text
+                    adjustsFontSizeToFit
+                    numberOfLines={1}
+                    style={styles.seenScoreValue}
+                  >
+                    <AnimatedProfileNumber value={stats.seen_score} />
+                  </Text>
+                  <Text numberOfLines={2} style={styles.seenScoreDescription}>
+                    Tu puntuación crece con cada especie nueva que registras y
+                    su nivel de dificultad.
+                  </Text>
+                  <Text style={styles.seenScoreClarification}>
+                    Cada especie suma una sola vez.
+                  </Text>
+                </View>
+              </>
+            ) : null}
+
+            <View style={styles.sectionBlock}>
+              <SectionTitle>Logros</SectionTitle>
+              {achievementErrorMessage ? (
+                <SectionErrorCard
+                  message="No se pudieron cargar tus logros."
+                  onRetry={fetchProfile}
+                />
+              ) : achievements.length > 0 ? (
+                <>
+                  <ScrollView
+                    contentContainerStyle={styles.achievementCarouselContent}
+                    decelerationRate="fast"
+                    horizontal
+                    onScroll={(event) => {
+                      const nextIndex = Math.round(
+                        event.nativeEvent.contentOffset.x /
+                          achievementSnapInterval
+                      );
+
+                      setActiveAchievementIndex(
+                        Math.max(0, Math.min(nextIndex, achievements.length - 1))
+                      );
+                    }}
+                    scrollEventThrottle={16}
+                    showsHorizontalScrollIndicator={false}
+                    snapToAlignment="start"
+                    snapToInterval={achievementSnapInterval}
+                  >
+                    {achievements.map((achievement) => (
+                      <View
+                        key={achievement.userAchievementId}
+                        style={{ width: achievementCardWidth }}
+                      >
+                        <AchievementCard
+                          achievement={achievement}
+                          displayName={identity.displayName}
+                          onShare={() => handleShareAchievement(achievement)}
+                        />
+                      </View>
+                    ))}
+                  </ScrollView>
+                  {achievements.length > 1 ? (
+                    <View
+                      accessibilityLabel={`Logro ${activeAchievementIndex + 1} de ${achievements.length}`}
+                      style={styles.achievementPagination}
+                    >
+                      {achievements.map((achievement, index) => (
+                        <View
+                          key={achievement.userAchievementId}
+                          style={[
+                            styles.achievementPaginationSegment,
+                            index === activeAchievementIndex
+                              ? styles.achievementPaginationSegmentActive
+                              : undefined
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
+                  {shareErrorMessage ? (
+                    <Text accessibilityRole="alert" style={sharedStyles.error}>
+                      {shareErrorMessage}
+                    </Text>
+                  ) : null}
+                </>
+              ) : (
+                <View style={styles.achievementEmptyCard}>
+                  <Text style={styles.emptyTitle}>
+                    Tu primer logro aparecerá aquí
+                  </Text>
+                  <Text style={sharedStyles.hint}>
+                    Registra tu primer avistamiento para empezar.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate("Register")}
+                    style={styles.emptyAction}
+                  >
+                    <Text style={styles.emptyActionText}>
+                      Registrar avistamiento
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
 
-            <View style={[sharedStyles.card, styles.scoreCard]}>
-              <Text style={styles.scoreLabel}>Seen Score</Text>
-              <Text style={styles.scoreValue}>{stats.seen_score}</Text>
-              <Text style={sharedStyles.hint}>
-                Suma de especies únicas registradas en libertad.
-              </Text>
-            </View>
-
-            <View style={[sharedStyles.card, styles.statsCard]}>
-              <StatBlock label="especies vistas" value={stats.species_seen} />
-              <StatBlock label="países" value={stats.countries_seen} />
-              <StatBlock label="avistamientos" value={stats.encounters_count} />
-              <StatBlock
-                label="colecciones completadas"
-                value={stats.completed_collections}
-              />
-            </View>
-
-            <ProfileSection title="Últimas especies vistas">
-              {recentSpecies.length > 0 ? (
-                <View style={styles.list}>
-                  {recentSpecies.map((encounter) => (
-                    <RecentSpeciesCard
+            <View style={styles.sectionBlock}>
+              <SectionTitle>Últimos avistamientos</SectionTitle>
+              {recentErrorMessage ? (
+                <SectionErrorCard
+                  message="No se pudieron cargar tus últimos avistamientos."
+                  onRetry={fetchProfile}
+                />
+              ) : recentEncounters.length > 0 ? (
+                <View style={styles.recentList}>
+                  {recentEncounters.map((encounter, index) => (
+                    <RecentEncounterRow
                       encounter={encounter}
-                      key={`${encounter.taxon_id}-${encounter.date_seen}-${encounter.encounter_id}`}
+                      isLast={index === recentEncounters.length - 1}
+                      key={String(encounter.encounter_id)}
+                      onPress={() =>
+                        encounter.encounter_id !== undefined
+                          ? navigation.navigate("EncounterDetail", {
+                              encounterId: String(encounter.encounter_id)
+                            })
+                          : undefined
+                      }
                     />
                   ))}
                 </View>
               ) : (
-                <View style={sharedStyles.card}>
+                <View style={styles.emptyRecentCard}>
                   <Text style={sharedStyles.hint}>
-                    Aún no has registrado especies vistas.
+                    Todavía no tienes avistamientos.
                   </Text>
                 </View>
               )}
-            </ProfileSection>
-
-            <ProfileSection title="Colecciones en progreso">
-              {collectionProgress.length > 0 ? (
-                <View style={styles.list}>
-                  {collectionProgress.map((item) => (
-                    <CollectionProgressCard
-                      item={item}
-                      key={String(item.collection.collection_id)}
-                    />
-                  ))}
-                </View>
-              ) : (
-                <View style={sharedStyles.card}>
-                  <Text style={sharedStyles.hint}>
-                    Registra especies para empezar a avanzar en colecciones.
-                  </Text>
-                </View>
-              )}
-            </ProfileSection>
+            </View>
 
             <View style={styles.signOutBlock}>
               {__DEV__ ? (
-                <>
+                <View style={styles.devBlock}>
                   {devMessage ? (
                     <Text style={sharedStyles.hint}>{devMessage}</Text>
                   ) : null}
@@ -439,8 +619,10 @@ export function ProfileScreen() {
                   >
                     <Text style={styles.devButtonText}>Reset onboarding</Text>
                   </Pressable>
-                </>
-              ) : null}
+                </View>
+              ) : (
+                null
+              )}
               <Pressable
                 accessibilityRole="button"
                 onPress={handleSignOut}
@@ -460,14 +642,14 @@ export function ProfileScreen() {
 }
 
 function Avatar({
+  displayName,
   hasLoadError,
   onError,
-  profile,
   uri
 }: {
+  displayName: string;
   hasLoadError: boolean;
   onError: () => void;
-  profile: Profile | null;
   uri: string | null;
 }) {
   if (uri && !hasLoadError) {
@@ -484,38 +666,87 @@ function Avatar({
   return (
     <View style={styles.avatarFallback}>
       <Text style={styles.avatarInitials}>
-        {getProfileInitials(profile?.display_name)}
+        {getProfileInitials(displayName)}
       </Text>
     </View>
   );
 }
 
-function ProfileSection({
-  children,
-  title
-}: {
-  children: ReactNode;
-  title: string;
-}) {
+function CameraGlyph() {
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {children}
+    <View style={styles.cameraGlyph}>
+      <View style={styles.cameraLens} />
     </View>
   );
 }
 
-function RecentSpeciesCard({ encounter }: { encounter: RecentSpecies }) {
+function ProfileLoadingState() {
+  return (
+    <View accessibilityLabel="Cargando perfil" style={styles.loadingState}>
+      <View style={styles.loadingIdentity}>
+        <View style={[styles.loadingBlock, styles.loadingAvatar]} />
+        <View style={[styles.loadingBlock, styles.loadingName]} />
+        <View style={[styles.loadingBlock, styles.loadingMember]} />
+      </View>
+      <View style={[styles.loadingBlock, styles.loadingPrimaryStat]} />
+      <View style={styles.compactStatsRow}>
+        {[0, 1, 2].map((item) => (
+          <View
+            key={item}
+            style={[styles.loadingBlock, styles.loadingCompactStat]}
+          />
+        ))}
+      </View>
+      <View style={[styles.loadingBlock, styles.loadingScore]} />
+      <ActivityIndicator color={colors.accent} style={styles.loadingIndicator} />
+    </View>
+  );
+}
+
+function SectionErrorCard({
+  message,
+  onRetry
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <View style={styles.sectionErrorCard}>
+      <Text style={sharedStyles.hint}>{message}</Text>
+      <Pressable accessibilityRole="button" onPress={onRetry}>
+        <Text style={styles.retryText}>Reintentar</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function RecentEncounterRow({
+  encounter,
+  isLast,
+  onPress
+}: {
+  encounter: RecentEncounter;
+  isLast: boolean;
+  onPress: () => void;
+}) {
   const taxon = getTaxonFromRelation(encounter.taxa);
   const displayLocation = [encounter.location_name, encounter.country]
     .filter(Boolean)
     .join(", ");
 
   return (
-    <View style={[sharedStyles.card, styles.recentSpeciesCard]}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.recentEncounterRow,
+        !isLast ? styles.recentEncounterDivider : undefined,
+        pressed ? styles.pressed : undefined
+      ]}
+    >
       <TaxonImage taxon={taxon} taxonId={encounter.taxon_id} />
-      <View style={styles.recentSpeciesText}>
-        <Text style={styles.itemName}>
+      <View style={styles.recentEncounterText}>
+        <Text numberOfLines={2} style={styles.itemName}>
           {getTaxonDisplayName(taxon, encounter.taxon_id)}
         </Text>
         <View style={styles.taxonMetaRow}>
@@ -525,132 +756,247 @@ function RecentSpeciesCard({ encounter }: { encounter: RecentSpecies }) {
           <DifficultyBadge label={taxon?.difficulty_label_es} />
         </View>
         {displayLocation ? (
-          <Text style={styles.itemDetail}>{displayLocation}</Text>
+          <Text numberOfLines={2} style={styles.itemDetail}>
+            {displayLocation}
+          </Text>
         ) : null}
-        <Text style={sharedStyles.hint}>{encounter.date_seen ?? "Sin fecha"}</Text>
+        <Text style={styles.recentDate}>
+          {formatProfileDate(encounter.date_seen)}
+        </Text>
       </View>
-    </View>
+      <Text style={styles.rowChevron}>›</Text>
+    </Pressable>
   );
 }
 
-function CollectionProgressCard({
-  item
-}: {
-  item: CollectionProgressPreview;
-}) {
-  const progressPercent =
-    `${Math.round(item.progressRatio * 100)}%` as DimensionValue;
-
+function CompactStatCard({ label, value }: { label: string; value: number }) {
   return (
-    <View style={sharedStyles.card}>
-      <Text style={styles.itemName}>
-        {item.collection.name_es ?? "Colección sin nombre"}
+    <View style={styles.compactStatCard}>
+      <Text adjustsFontSizeToFit numberOfLines={1} style={styles.compactStatValue}>
+        {formatProfileNumber(value)}
       </Text>
-      <Text style={styles.progressLabel}>
-        {item.completedSlots} de {item.totalSlots} especies vistas
-      </Text>
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: progressPercent }]} />
-      </View>
+      <Text numberOfLines={2} style={styles.compactStatLabel}>{label}</Text>
     </View>
   );
 }
 
-function StatBlock({ label, value }: { label: string; value: number }) {
-  return (
-    <View style={styles.statBlock}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
+function AnimatedProfileNumber({ value }: { value: number }) {
+  const targetValue = Math.max(0, Math.round(value));
+  const [displayValue, setDisplayValue] = useState(0);
+  const frameRef = useRef<number | null>(null);
 
-function dedupeRecentSpecies(encounters: RecentSpecies[]) {
-  const seenTaxonIds = new Set<string>();
-  const recentSpecies: RecentSpecies[] = [];
+  useEffect(() => {
+    let isCancelled = false;
+    let startTime: number | null = null;
 
-  encounters.forEach((encounter) => {
-    const taxonId = String(encounter.taxon_id);
+    setDisplayValue(0);
 
-    if (seenTaxonIds.has(taxonId) || recentSpecies.length >= 3) {
-      return;
-    }
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduceMotionEnabled) => {
+        if (isCancelled) {
+          return;
+        }
 
-    seenTaxonIds.add(taxonId);
-    recentSpecies.push(encounter);
-  });
+        if (reduceMotionEnabled || targetValue === 0) {
+          setDisplayValue(targetValue);
+          return;
+        }
 
-  return recentSpecies;
-}
+        const animate = (timestamp: number) => {
+          if (isCancelled) {
+            return;
+          }
 
-function buildCollectionPreviews({
-  collectionTaxa,
-  collections,
-  encounters
-}: {
-  collectionTaxa: CollectionTaxon[];
-  collections: WildlifeCollection[];
-  encounters: EncounterTaxon[];
-}) {
-  const seenTaxonIds = new Set(encounters.map((encounter) => String(encounter.taxon_id)));
-  const membershipsByCollection = new Map<string, CollectionTaxon[]>();
+          startTime ??= timestamp;
+          const progress = Math.min((timestamp - startTime) / 700, 1);
+          const easedProgress = 1 - Math.pow(1 - progress, 3);
 
-  collectionTaxa.forEach((membership) => {
-    const collectionId = String(membership.collection_id);
-    const existing = membershipsByCollection.get(collectionId) ?? [];
+          setDisplayValue(Math.round(targetValue * easedProgress));
 
-    existing.push(membership);
-    membershipsByCollection.set(collectionId, existing);
-  });
+          if (progress < 1) {
+            frameRef.current = requestAnimationFrame(animate);
+          }
+        };
 
-  return collections
-    .map((collection) => {
-      const memberships =
-        membershipsByCollection.get(String(collection.collection_id)) ?? [];
-      const completedSlotKeys = new Set<string>();
-      const allSlotKeys = new Set<string>();
-
-      memberships.forEach((membership) => {
-        const slotKey = membership.slot_key ?? String(membership.taxon_id);
-
-        allSlotKeys.add(slotKey);
-
-        if (seenTaxonIds.has(String(membership.taxon_id))) {
-          completedSlotKeys.add(slotKey);
+        frameRef.current = requestAnimationFrame(animate);
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setDisplayValue(targetValue);
         }
       });
 
-      const completedSlots = completedSlotKeys.size;
-      const totalSlots = Math.max(
-        Number(collection.total_slots) || allSlotKeys.size,
-        completedSlots,
-        0
-      );
-      const progressRatio = totalSlots > 0 ? completedSlots / totalSlots : 0;
+    return () => {
+      isCancelled = true;
 
-      return {
-        collection,
-        completedSlots,
-        progressRatio,
-        totalSlots
-      };
-    })
-    .filter((item) => item.completedSlots > 0 && item.completedSlots < item.totalSlots)
-    .sort((left, right) => {
-      if (left.progressRatio !== right.progressRatio) {
-        return right.progressRatio - left.progressRatio;
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
       }
+    };
+  }, [targetValue]);
 
-      if (left.completedSlots !== right.completedSlots) {
-        return right.completedSlots - left.completedSlots;
-      }
+  return formatProfileNumber(displayValue);
+}
 
-      return (
-        (Number(left.collection.sort_order) || 0) -
-        (Number(right.collection.sort_order) || 0)
-      );
-    })
-    .slice(0, 3);
+function SectionTitle({ children }: { children: string }) {
+  return (
+    <Text style={styles.sectionTitle}>{children}</Text>
+  );
+}
+
+function AchievementCard({
+  achievement,
+  displayName,
+  onShare
+}: {
+  achievement: RecentUserAchievement;
+  displayName: string;
+  onShare: () => void;
+}) {
+  const visual = achievementVisuals[achievement.cardVariant];
+  const content = (
+    <View style={styles.achievementContent}>
+      <View style={styles.achievementTopline}>
+        <Text style={[styles.achievementEyebrow, { color: visual.accent }]}>Logro</Text>
+        <View
+          style={[styles.achievementAccentLine, { backgroundColor: visual.accent }]}
+        />
+      </View>
+      <View style={styles.achievementCopy}>
+        {achievement.commonName ? (
+          <View style={styles.achievementTaxonBlock}>
+            <Text style={styles.achievementTaxonName}>
+              {achievement.commonName}
+            </Text>
+            {achievement.scientificName ? (
+              <Text style={styles.achievementScientificName}>
+                {achievement.scientificName}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        <Text adjustsFontSizeToFit numberOfLines={3} style={styles.achievementTitle}>
+          {achievement.title}
+        </Text>
+        <Text style={styles.achievementDescription}>
+          {achievement.description}
+        </Text>
+      </View>
+      <View style={styles.achievementFooter}>
+        <View>
+          <Text style={styles.achievementCollectorLabel}>Coleccionista</Text>
+          <Text style={styles.achievementCollector}>{displayName}</Text>
+          <Text style={styles.achievementDate}>
+            {formatProfileDate(achievement.earnedOn)}
+          </Text>
+        </View>
+        <Text style={styles.achievementSeal}>Seen</Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <View>
+      <View style={styles.achievementFrame}>
+        {achievement.imageUrl ? (
+          <ImageBackground
+            imageStyle={styles.achievementImage}
+            resizeMode="cover"
+            source={{ uri: achievement.imageUrl }}
+            style={[
+              styles.achievementCard,
+              { backgroundColor: visual.background }
+            ]}
+          >
+            <View
+              style={[
+                styles.achievementOverlay,
+                { backgroundColor: visual.overlay }
+              ]}
+            />
+            {content}
+          </ImageBackground>
+        ) : (
+          <View
+            style={[
+              styles.achievementCard,
+              { backgroundColor: visual.background }
+            ]}
+          >
+            <View style={styles.achievementFallbackTexture} />
+            {content}
+          </View>
+        )}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onShare}
+        style={({ pressed }) => [
+          styles.shareAchievementButton,
+          pressed ? styles.pressed : undefined
+        ]}
+      >
+        <Text style={styles.shareAchievementText}>Compartir logro</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function resolveDisplayName({
+  email,
+  metadata,
+  profileName
+}: {
+  email?: string;
+  metadata: Record<string, unknown>;
+  profileName?: string | null;
+}) {
+  const candidates = [
+    profileName,
+    metadata.display_name,
+    metadata.full_name,
+    email?.split("@")[0],
+    "Seen"
+  ];
+
+  return (
+    candidates.find(
+      (candidate): candidate is string =>
+        typeof candidate === "string" && Boolean(candidate.trim())
+    )?.trim() ?? "Seen"
+  );
+}
+
+function formatProfileNumber(value: number) {
+  return new Intl.NumberFormat("es-ES").format(value);
+}
+
+function getMemberSinceYear(value: string | null) {
+  if (!value) {
+    return null;
+  }
+
+  const year = new Date(value).getUTCFullYear();
+
+  return Number.isFinite(year) ? year : null;
+}
+
+function formatProfileDate(value: string | null | undefined) {
+  if (!value) {
+    return "Sin fecha";
+  }
+
+  const date = new Date(value.includes("T") ? value : `${value}T12:00:00`);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat("es-ES", {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  }).format(date);
 }
 
 type AvatarUploadPayload = {
@@ -859,44 +1205,286 @@ function getProfileInitials(displayName: string | null | undefined) {
 }
 
 const styles = StyleSheet.create({
-  avatarButton: {
-    alignSelf: "flex-start",
-    borderColor: colors.border,
-    borderRadius: 8,
-    borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 34,
-    paddingHorizontal: 10
+  achievementAccentLine: {
+    borderRadius: 999,
+    height: 2,
+    opacity: 0.72,
+    width: 38
   },
-  avatarButtonText: {
-    color: colors.muted,
-    fontSize: 13,
+  achievementCard: {
+    aspectRatio: 0.8,
+    borderRadius: 24,
+    justifyContent: "flex-end",
+    overflow: "hidden"
+  },
+  achievementCarouselContent: {
+    gap: 12,
+    paddingBottom: 5,
+    paddingRight: 24
+  },
+  achievementCollector: {
+    color: "#FFFFFF",
+    fontSize: 16,
     fontWeight: "700",
-    lineHeight: 18
+    lineHeight: 21
+  },
+  achievementCollectorLabel: {
+    color: "rgba(255,255,255,0.62)",
+    fontSize: 10,
+    fontWeight: "700",
+    lineHeight: 14,
+    textTransform: "uppercase"
+  },
+  achievementContent: {
+    flex: 1,
+    justifyContent: "space-between",
+    padding: 26
+  },
+  achievementCopy: {
+    gap: 11
+  },
+  achievementDate: {
+    color: "rgba(255,255,255,0.65)",
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 3
+  },
+  achievementDescription: {
+    color: "rgba(255,255,255,0.78)",
+    fontSize: 14,
+    lineHeight: 20,
+    maxWidth: "90%"
+  },
+  achievementEmptyCard: {
+    backgroundColor: "#F4F2ED",
+    borderColor: colors.border,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 8,
+    padding: 20
+  },
+  achievementEyebrow: {
+    fontSize: 11,
+    fontWeight: "800",
+    lineHeight: 15,
+    textTransform: "uppercase"
+  },
+  achievementFallbackTexture: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(255,255,255,0.025)",
+    borderColor: "rgba(255,255,255,0.08)",
+    borderRadius: 24,
+    borderWidth: 18
+  },
+  achievementFooter: {
+    alignItems: "flex-end",
+    flexDirection: "row",
+    justifyContent: "space-between"
+  },
+  achievementImage: {
+    borderRadius: 24
+  },
+  achievementFrame: {
+    backgroundColor: "#1D2921",
+    borderRadius: 24,
+    elevation: 3,
+    shadowColor: "#17150F",
+    shadowOffset: { height: 5, width: 0 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12
+  },
+  achievementOverlay: {
+    ...StyleSheet.absoluteFillObject
+  },
+  achievementPagination: {
+    flexDirection: "row",
+    gap: 4,
+    paddingHorizontal: 2,
+    paddingTop: 2
+  },
+  achievementPaginationSegment: {
+    backgroundColor: "#DDD9D0",
+    borderRadius: 999,
+    flex: 1,
+    height: 3
+  },
+  achievementPaginationSegmentActive: {
+    backgroundColor: "#4F6748"
+  },
+  achievementSeal: {
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderRadius: 16,
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+    overflow: "hidden",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    textTransform: "uppercase"
+  },
+  achievementTitle: {
+    color: "#FFFFFF",
+    fontSize: 32,
+    fontWeight: "700",
+    lineHeight: 36
+  },
+  achievementScientificName: {
+    color: "rgba(255,255,255,0.61)",
+    fontSize: 12,
+    fontStyle: "italic",
+    lineHeight: 16
+  },
+  achievementTaxonBlock: {
+    gap: 1,
+    marginBottom: 2
+  },
+  achievementTaxonName: {
+    color: "rgba(255,255,255,0.84)",
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 19
+  },
+  achievementTopline: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10
+  },
+  avatarEditButton: {
+    alignItems: "center",
+    backgroundColor: "#4F6748",
+    borderColor: "#FFFEFC",
+    borderRadius: 18,
+    borderWidth: 3,
+    bottom: -2,
+    height: 36,
+    justifyContent: "center",
+    position: "absolute",
+    right: -2,
+    width: 36
+  },
+  avatarWrap: {
+    borderRadius: 46,
+    elevation: 2,
+    position: "relative",
+    shadowColor: "#211E19",
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.1,
+    shadowRadius: 7
   },
   avatarFallback: {
     alignItems: "center",
-    backgroundColor: "#EEE9DF",
+    backgroundColor: "#E4EBDD",
     borderColor: colors.border,
-    borderRadius: 34,
+    borderRadius: 46,
     borderWidth: 1,
-    height: 68,
+    height: 92,
     justifyContent: "center",
-    width: 68
+    width: 92
   },
   avatarImage: {
     backgroundColor: "#EEE9DF",
     borderColor: colors.border,
-    borderRadius: 34,
+    borderRadius: 46,
     borderWidth: 1,
-    height: 68,
-    width: 68
+    height: 92,
+    width: 92
   },
   avatarInitials: {
-    color: colors.text,
-    fontSize: 22,
+    color: "#4F6748",
+    fontSize: 27,
     fontWeight: "700",
-    lineHeight: 28
+    lineHeight: 32
+  },
+  cameraGlyph: {
+    alignItems: "center",
+    borderColor: "#FFFFFF",
+    borderRadius: 3,
+    borderWidth: 1.6,
+    height: 13,
+    justifyContent: "center",
+    width: 17
+  },
+  cameraLens: {
+    borderColor: "#FFFFFF",
+    borderRadius: 3,
+    borderWidth: 1.4,
+    height: 6,
+    width: 6
+  },
+  compactStatCard: {
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderColor: colors.border,
+    borderRadius: 16,
+    borderWidth: 1,
+    elevation: 1,
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 78,
+    paddingHorizontal: 6,
+    shadowColor: "#211E19",
+    shadowOffset: { height: 2, width: 0 },
+    shadowOpacity: 0.05,
+    shadowRadius: 7
+  },
+  compactStatLabel: {
+    color: colors.muted,
+    fontSize: 10,
+    lineHeight: 13,
+    textAlign: "center"
+  },
+  compactStatsRow: {
+    flexDirection: "row",
+    gap: 8
+  },
+  compactStatValue: {
+    color: colors.text,
+    fontSize: 21,
+    fontWeight: "700",
+    lineHeight: 25
+  },
+  devBlock: {
+    gap: 8
+  },
+  emptyAction: {
+    alignSelf: "flex-start",
+    borderBottomColor: colors.accent,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginTop: 4,
+    paddingVertical: 4
+  },
+  emptyActionText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  emptyRecentCard: {
+    backgroundColor: "#FFFFFF",
+    borderColor: colors.border,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 18
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 17,
+    fontWeight: "700",
+    lineHeight: 22
+  },
+  errorCard: {
+    backgroundColor: "#FFFDFC",
+    borderColor: "#E8D5D0",
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 6,
+    padding: 14
+  },
+  eyebrow: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: "800",
+    lineHeight: 15,
+    textTransform: "uppercase"
   },
   devButton: {
     alignItems: "center",
@@ -913,18 +1501,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700"
   },
-  header: {
-    gap: 6
-  },
-  identityRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 14
-  },
-  identityText: {
-    flex: 1,
-    gap: 8
-  },
   itemDetail: {
     color: colors.text,
     fontSize: 14,
@@ -937,45 +1513,163 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     lineHeight: 22
   },
-  list: {
+  loadingAvatar: {
+    borderRadius: 46,
+    height: 92,
+    width: 92
+  },
+  loadingBlock: {
+    backgroundColor: "#EEEAE2"
+  },
+  loadingCompactStat: {
+    borderRadius: 16,
+    flex: 1,
+    height: 78
+  },
+  loadingIdentity: {
+    alignItems: "center",
     gap: 10
   },
-  name: {
+  loadingIndicator: {
+    marginTop: -62
+  },
+  loadingMember: {
+    borderRadius: 5,
+    height: 14,
+    width: 116
+  },
+  loadingName: {
+    borderRadius: 7,
+    height: 28,
+    width: 154
+  },
+  loadingPrimaryStat: {
+    borderRadius: 20,
+    height: 122
+  },
+  loadingScore: {
+    borderRadius: 18,
+    height: 132
+  },
+  loadingState: {
+    gap: 14
+  },
+  memberSince: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18
+  },
+  profileContent: {
+    gap: 14,
+    paddingBottom: 44,
+    paddingHorizontal: 16,
+    paddingTop: 8
+  },
+  profileHeader: {
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 0
+  },
+  profileName: {
     color: colors.text,
-    fontSize: 28,
+    fontSize: 26,
     fontWeight: "700",
-    lineHeight: 34
+    lineHeight: 31,
+    marginTop: 2,
+    textAlign: "center"
   },
   pressed: {
     opacity: 0.72
   },
-  progressFill: {
-    backgroundColor: colors.accent,
-    borderRadius: 999,
-    height: "100%"
+  recentDate: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 16
   },
-  progressLabel: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: "700",
-    lineHeight: 20,
-    marginTop: 6
-  },
-  progressTrack: {
-    backgroundColor: "#EEE9DF",
-    borderRadius: 999,
-    height: 7,
-    marginTop: 8,
-    overflow: "hidden"
-  },
-  recentSpeciesCard: {
+  recentEncounterRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12
+    gap: 12,
+    minHeight: 92,
+    paddingHorizontal: 14,
+    paddingVertical: 12
   },
-  recentSpeciesText: {
+  recentEncounterDivider: {
+    borderBottomColor: "#EEE9E1",
+    borderBottomWidth: StyleSheet.hairlineWidth
+  },
+  recentEncounterText: {
     flex: 1,
-    gap: 3
+    gap: 3,
+    minWidth: 0
+  },
+  recentList: {
+    backgroundColor: "#FFFFFF",
+    borderColor: colors.border,
+    borderRadius: 18,
+    borderWidth: 1,
+    overflow: "hidden"
+  },
+  retryText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "700"
+  },
+  rowChevron: {
+    color: colors.muted,
+    fontSize: 24,
+    fontWeight: "300"
+  },
+  screenTitle: {
+    color: colors.text,
+    fontSize: 29,
+    fontWeight: "700",
+    lineHeight: 34
+  },
+  seenScoreCard: {
+    backgroundColor: "#FFFFFF",
+    borderColor: colors.border,
+    borderRadius: 18,
+    borderWidth: 1,
+    elevation: 1,
+    gap: 4,
+    padding: 16,
+    shadowColor: "#211E19",
+    shadowOffset: { height: 2, width: 0 },
+    shadowOpacity: 0.04,
+    shadowRadius: 7
+  },
+  seenScoreValue: {
+    color: "#4F6748",
+    fontSize: 32,
+    fontWeight: "700",
+    lineHeight: 37
+  },
+  seenScoreClarification: {
+    color: "#9B9892",
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 1
+  },
+  seenScoreDescription: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 17,
+    maxWidth: 330
+  },
+  shareAchievementButton: {
+    alignItems: "center",
+    backgroundColor: "#EEEAE4",
+    borderRadius: 14,
+    justifyContent: "center",
+    marginTop: 10,
+    minHeight: 48,
+    paddingHorizontal: 16
+  },
+  shareAchievementText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "700"
   },
   taxonMetaRow: {
     alignItems: "center",
@@ -983,29 +1677,23 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 6
   },
-  scoreCard: {
-    gap: 6
-  },
-  scoreLabel: {
-    color: colors.muted,
-    fontSize: 14,
-    fontWeight: "700",
-    lineHeight: 20
-  },
-  scoreValue: {
-    color: colors.text,
-    fontSize: 42,
-    fontWeight: "700",
-    lineHeight: 48
-  },
-  section: {
-    gap: 10
-  },
   sectionTitle: {
-    color: colors.text,
-    fontSize: 19,
-    fontWeight: "700",
-    lineHeight: 25
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: "800",
+    lineHeight: 16,
+    textTransform: "uppercase"
+  },
+  sectionErrorCard: {
+    backgroundColor: "#FFFFFF",
+    borderColor: colors.border,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 8,
+    padding: 18
+  },
+  sectionBlock: {
+    gap: 10
   },
   secondaryButton: {
     alignItems: "center",
@@ -1023,37 +1711,38 @@ const styles = StyleSheet.create({
   },
   signOutBlock: {
     gap: 10,
-    paddingTop: 4
+    paddingTop: 8
   },
-  statBlock: {
+  speciesStatCard: {
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
     borderColor: colors.border,
-    borderRadius: 8,
+    borderRadius: 20,
     borderWidth: 1,
-    flexBasis: "47%",
-    flexGrow: 1,
-    gap: 4,
-    minHeight: 82,
-    padding: 12
+    elevation: 2,
+    justifyContent: "center",
+    minHeight: 122,
+    padding: 14,
+    shadowColor: "#211E19",
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.06,
+    shadowRadius: 9
   },
-  statLabel: {
+  speciesStatLabel: {
     color: colors.muted,
-    fontSize: 13,
-    lineHeight: 18
+    fontSize: 14,
+    lineHeight: 19
   },
-  statsCard: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10
-  },
-  statValue: {
+  speciesStatValue: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 46,
     fontWeight: "700",
-    lineHeight: 30
+    lineHeight: 52
   },
-  subtitle: {
+  uploadStatus: {
     color: colors.muted,
-    fontSize: 15,
-    lineHeight: 21
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: "center"
   }
 });
