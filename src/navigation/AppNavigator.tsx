@@ -232,34 +232,46 @@ function TabIcon({
   focused: boolean;
   name: TabIconName;
 }) {
-  const strokeWidth = focused ? 1.7 : 1.35;
+  const strokeWidth = focused ? 1.8 : 1.45;
 
   if (name === "species") {
     return (
-      <View style={styles.gridIcon}>
-        {[0, 1, 2, 3].map((cell) => (
+      <View
+        style={[
+          styles.compassIcon,
+          { borderColor: color, borderWidth: strokeWidth }
+        ]}
+      >
+        <View style={styles.compassNeedle}>
           <View
-            key={cell}
             style={[
-              styles.gridCell,
-              { borderColor: color, borderWidth: strokeWidth }
+              styles.compassNeedleNorth,
+              { borderBottomColor: color }
             ]}
           />
-        ))}
+          <View
+            style={[
+              styles.compassNeedleSouth,
+              { borderTopColor: color }
+            ]}
+          />
+        </View>
       </View>
     );
   }
 
   if (name === "collection") {
     return (
-      <View
-        style={[
-          styles.bookIcon,
-          { borderColor: color, borderWidth: strokeWidth }
-        ]}
-      >
-        <View style={[styles.bookBinding, { backgroundColor: color }]} />
-        <View style={[styles.bookLine, { backgroundColor: color }]} />
+      <View style={styles.collectionGrid}>
+        {[0, 1, 2, 3].map((cell) => (
+          <View
+            key={cell}
+            style={[
+              styles.collectionGridCell,
+              { borderColor: color, borderWidth: strokeWidth }
+            ]}
+          />
+        ))}
       </View>
     );
   }
@@ -319,63 +331,79 @@ function PrimaryTabIcon() {
 }
 
 const styles = StyleSheet.create({
-  bookBinding: {
-    bottom: 3,
-    left: 3,
-    position: "absolute",
-    top: 3,
-    width: StyleSheet.hairlineWidth
-  },
-  bookIcon: {
-    borderRadius: 2,
-    height: 21,
-    justifyContent: "flex-end",
-    paddingBottom: 3,
-    width: 19
-  },
-  bookLine: {
-    alignSelf: "center",
-    height: StyleSheet.hairlineWidth,
-    width: 13
-  },
-  gridCell: {
-    borderRadius: 2,
-    height: 7,
-    width: 7
-  },
-  gridIcon: {
+  collectionGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 4,
-    height: 18,
-    width: 18
+    gap: 3,
+    height: 25,
+    width: 25
+  },
+  collectionGridCell: {
+    borderRadius: 2.5,
+    height: 10,
+    width: 10
+  },
+  compassIcon: {
+    alignItems: "center",
+    borderRadius: 13,
+    height: 26,
+    justifyContent: "center",
+    width: 26
+  },
+  compassNeedle: {
+    alignItems: "center",
+    justifyContent: "center",
+    transform: [{ rotate: "36deg" }]
+  },
+  compassNeedleNorth: {
+    borderLeftColor: "transparent",
+    borderLeftWidth: 5,
+    borderRightColor: "transparent",
+    borderRightWidth: 5,
+    borderBottomWidth: 9,
+    height: 0,
+    width: 0
+  },
+  compassNeedleSouth: {
+    borderLeftColor: "transparent",
+    borderLeftWidth: 5,
+    borderRightColor: "transparent",
+    borderRightWidth: 5,
+    borderTopWidth: 9,
+    height: 0,
+    marginTop: -1,
+    width: 0
   },
   hiddenTabItem: {
     display: "none"
   },
   mapIcon: {
     flexDirection: "row",
-    height: 20,
-    width: 24
+    height: 22,
+    marginTop: 1,
+    width: 25
   },
   mapPanel: {
-    height: 20,
+    height: 19,
     width: 8
   },
   mapPanelCenter: {
-    transform: [{ skewY: "-12deg" }]
+    marginTop: 1.5,
+    transform: [{ skewY: "-17deg" }]
   },
   mapPanelLeft: {
-    borderBottomLeftRadius: 2,
+    borderBottomLeftRadius: 3,
     borderRightWidth: 0,
-    borderTopLeftRadius: 2,
-    transform: [{ skewY: "12deg" }]
+    borderTopLeftRadius: 3,
+    marginTop: 1.5,
+    transform: [{ skewY: "17deg" }]
   },
   mapPanelRight: {
-    borderBottomRightRadius: 2,
+    borderBottomRightRadius: 3,
     borderLeftWidth: 0,
-    borderTopRightRadius: 2,
-    transform: [{ skewY: "12deg" }]
+    borderTopRightRadius: 3,
+    marginTop: 1.5,
+    transform: [{ skewY: "17deg" }]
   },
   primaryButton: {
     alignItems: "center",
@@ -410,27 +438,27 @@ const styles = StyleSheet.create({
   },
   profileBody: {
     borderBottomWidth: 0,
-    borderTopLeftRadius: 10,
-    borderTopRightRadius: 10,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
     height: 8,
-    width: 17
+    width: 20
   },
   profileHead: {
-    borderRadius: 4,
-    height: 8,
-    width: 8
+    borderRadius: 5.5,
+    height: 11,
+    width: 11
   },
   profileIcon: {
     alignItems: "center",
-    gap: 2,
-    height: 20,
+    gap: 4,
+    height: 27,
     justifyContent: "center",
-    width: 20
+    width: 27
   },
   tabIconSlot: {
-    height: 22,
-    marginBottom: 0,
-    width: 25
+    height: 26,
+    marginBottom: 3,
+    width: 28
   },
   tabLabel: {
     fontSize: 10,
