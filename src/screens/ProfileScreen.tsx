@@ -570,8 +570,21 @@ export function ProfileScreen({ navigation }: Props) {
               )}
             </View>
 
-            <View style={styles.sectionBlock}>
-              <SectionTitle>Últimos avistamientos</SectionTitle>
+            <View style={[styles.sectionBlock, styles.recentSectionBlock]}>
+              <View style={styles.sectionHeadingRow}>
+                <SectionTitle>Últimos avistamientos</SectionTitle>
+                <Pressable
+                  accessibilityLabel="Ver todos los avistamientos"
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={() => navigation.navigate("EncountersHistory")}
+                  style={({ pressed }) =>
+                    pressed ? styles.sectionActionPressed : undefined
+                  }
+                >
+                  <Text style={styles.sectionAction}>Ver todos</Text>
+                </Pressable>
+              </View>
               {recentErrorMessage ? (
                 <SectionErrorCard
                   message="No se pudieron cargar tus últimos avistamientos."
@@ -1683,6 +1696,22 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     lineHeight: 16,
     textTransform: "uppercase"
+  },
+  sectionAction: {
+    color: colors.accent,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  sectionActionPressed: {
+    opacity: 0.55
+  },
+  sectionHeadingRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between"
+  },
+  recentSectionBlock: {
+    marginTop: 10
   },
   sectionErrorCard: {
     backgroundColor: "#FFFFFF",

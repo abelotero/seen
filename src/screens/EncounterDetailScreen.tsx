@@ -131,7 +131,11 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
   );
 
   function handleBack() {
-    navigation.navigate("Map");
+    navigateBack();
+  }
+
+  function navigateBack() {
+    navigation.navigate(route.params.returnTo ?? "Map");
   }
 
   function handleDeletePress() {
@@ -345,7 +349,7 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
     }
 
     setIsDeleting(false);
-    navigation.navigate("Map");
+    navigateBack();
   }
 
   const taxon = getTaxonFromRelation(encounter?.taxa);
@@ -361,7 +365,11 @@ export function EncounterDetailScreen({ navigation, route }: Props) {
             pressed ? styles.pressed : undefined
           ]}
         >
-          <Text style={styles.backLinkText}>Volver al mapa</Text>
+          <Text style={styles.backLinkText}>
+            {route.params.returnTo === "EncountersHistory"
+              ? "Volver a avistamientos"
+              : "Volver al mapa"}
+          </Text>
         </Pressable>
 
         {isLoading ? (

@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CollectionScreen } from "../screens/CollectionScreen";
 import { EncounterDetailScreen } from "../screens/EncounterDetailScreen";
+import { EncountersHistoryScreen } from "../screens/EncountersHistoryScreen";
 import { MapScreen } from "../screens/MapScreen";
 import { ProfileScreen } from "../screens/ProfileScreen";
 import { RegisterScreen } from "../screens/RegisterScreen";
@@ -14,7 +15,11 @@ import { colors } from "../screens/styles";
 
 export type RootTabParamList = {
   Map: { focusEncounterId?: string } | undefined;
-  EncounterDetail: { encounterId: string };
+  EncounterDetail: {
+    encounterId: string;
+    returnTo?: "EncountersHistory" | "Map";
+  };
+  EncountersHistory: undefined;
   Species: undefined;
   SpeciesDetail: {
     taxonId: string;
@@ -93,6 +98,16 @@ export function AppNavigator() {
           }}
         />
         <Tab.Screen
+          name="EncountersHistory"
+          component={EncountersHistoryScreen}
+          options={{
+            headerShown: false,
+            tabBarButton: () => null,
+            tabBarItemStyle: styles.hiddenTabItem,
+            title: "Avistamientos"
+          }}
+        />
+        <Tab.Screen
           name="Species"
           component={SpeciesScreen}
           options={{
@@ -145,15 +160,37 @@ export function AppNavigator() {
         <Tab.Screen
           name="Profile"
           component={ProfileScreen}
-          options={{
-            headerShown: false,
-            title: "Perfil",
-            tabBarIcon: ({ color, focused }) => (
-              <TabIcon color={color} focused={focused} name="profile" />
-            ),
-            tabBarLabel: ({ color, focused }) => (
-              <TabLabel color={color} focused={focused} label="Perfil" />
-            )
+          options={({ navigation }) => {
+            const state = navigation.getState();
+            const activeRoute = state.routes[state.index];
+            const encounterParams =
+              activeRoute.name === "EncounterDetail"
+                ? (activeRoute.params as
+                    | RootTabParamList["EncounterDetail"]
+                    | undefined)
+                : undefined;
+            const isProfileFlowActive =
+              activeRoute.name === "EncountersHistory" ||
+              encounterParams?.returnTo === "EncountersHistory";
+
+            return {
+              headerShown: false,
+              title: "Perfil",
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon
+                  color={isProfileFlowActive ? "#2B3029" : color}
+                  focused={focused || isProfileFlowActive}
+                  name="profile"
+                />
+              ),
+              tabBarLabel: ({ color, focused }) => (
+                <TabLabel
+                  color={isProfileFlowActive ? "#2B3029" : color}
+                  focused={focused || isProfileFlowActive}
+                  label="Perfil"
+                />
+              )
+            };
           }}
         />
       </Tab.Navigator>
