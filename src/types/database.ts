@@ -99,14 +99,16 @@ export type AchievementCategory =
   | "species"
   | "countries"
   | "rarity"
-  | "score";
+  | "score"
+  | "collection";
 
 export type AchievementCardVariant =
   | "origin"
   | "wildlife_milestone"
   | "explorer"
   | "rare_wildlife"
-  | "score";
+  | "score"
+  | "collection";
 
 export type AchievementImageStrategy = "related_taxon" | "fallback" | "none";
 

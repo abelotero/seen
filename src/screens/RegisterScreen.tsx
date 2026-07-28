@@ -1,27 +1,40 @@
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { useFocusEffect } from "@react-navigation/native";
 import * as Location from "expo-location";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View
 } from "react-native";
 import type { DimensionValue } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AchievementCard } from "../components/AchievementCard";
 import { DateField } from "../components/DateField";
 import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import { ENABLE_CURRENT_LOCATION_CAPTURE } from "../config/features";
+import {
+  diffAchievementIds,
+  fetchUserAchievementIds,
+  fetchUserAchievementsByIds,
+  RecentUserAchievement
+} from "../lib/achievements";
 import {
   formatDateForSupabase,
   isDateSeenAfterLocalToday,
@@ -92,6 +105,25 @@ export function RegisterScreen({ navigation, route }: Props) {
   const [savedEncounter, setSavedEncounter] = useState<SavedEncounter | null>(
     null
   );
+  const [achievementSnapshotBefore, setAchievementSnapshotBefore] = useState<
+    string[]
+  >([]);
+  const [newlyUnlockedAchievements, setNewlyUnlockedAchievements] = useState<
+    RecentUserAchievement[]
+  >([]);
+  const [isCheckingAchievements, setIsCheckingAchievements] = useState(false);
+  const [isUnlockCelebrationVisible, setIsUnlockCelebrationVisible] =
+    useState(false);
+  const [activeAchievementIndex, setActiveAchievementIndex] = useState(0);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [achievementShareError, setAchievementShareError] = useState<
+    string | null
+  >(null);
+  const [achievementCollectorName, setAchievementCollectorName] =
+    useState("Seen");
+  const operationSequenceRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const isScreenFocusedRef = useRef(false);
 
   const normalizedQuery = useMemo(() => query.trim(), [query]);
   const displayedResults = useMemo(() => {
@@ -113,6 +145,25 @@ export function RegisterScreen({ navigation, route }: Props) {
       isValidDateSeen(dateSeen) &&
       !isSaving
   );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then(setReduceMotion)
+      .catch(() => setReduceMotion(false));
+
+    const subscription = AccessibilityInfo.addEventListener(
+      "reduceMotionChanged",
+      setReduceMotion
+    );
+
+    return () => {
+      isMountedRef.current = false;
+      operationSequenceRef.current += 1;
+      subscription.remove();
+    };
+  }, []);
 
   const searchTaxa = useCallback(async (searchTerm: string) => {
     const safeTerm = searchTerm.replace(/[,%()]/g, " ").trim();
@@ -153,11 +204,29 @@ export function RegisterScreen({ navigation, route }: Props) {
 
   useFocusEffect(
     useCallback(() => {
-      if (!route.params?.taxonId) {
-        setOriginTaxonId(null);
-      }
-    }, [route.params?.taxonId])
+      isScreenFocusedRef.current = true;
+      logAchievementUnlock("register focused");
+      void searchTaxa("");
+
+      return () => {
+        logAchievementUnlock("clearing celebration: register blurred");
+        isScreenFocusedRef.current = false;
+        operationSequenceRef.current += 1;
+        setAchievementSnapshotBefore([]);
+        setNewlyUnlockedAchievements([]);
+        setIsCheckingAchievements(false);
+        setIsUnlockCelebrationVisible(false);
+        setActiveAchievementIndex(0);
+        setAchievementShareError(null);
+      };
+    }, [searchTaxa])
   );
+
+  useEffect(() => {
+    if (!route.params?.taxonId) {
+      setOriginTaxonId(null);
+    }
+  }, [route.params?.taxonId]);
 
   useEffect(() => {
     const latitude = route.params?.latitude;
@@ -178,6 +247,7 @@ export function RegisterScreen({ navigation, route }: Props) {
     setLocationName(route.params?.locationName?.trim() ?? "");
     setCountry(route.params?.country?.trim() ?? "");
     setCoordinates({ latitude: Number(latitude), longitude: Number(longitude) });
+    void searchTaxa("");
     navigation.setParams({
       country: undefined,
       latitude: undefined,
@@ -190,7 +260,8 @@ export function RegisterScreen({ navigation, route }: Props) {
     route.params?.country,
     route.params?.latitude,
     route.params?.locationName,
-    route.params?.longitude
+    route.params?.longitude,
+    searchTaxa
   ]);
 
   useEffect(() => {
@@ -270,6 +341,144 @@ export function RegisterScreen({ navigation, route }: Props) {
     setLocationStatus(null);
   }
 
+  function resetAchievementUnlockState(cancelOperation = true) {
+    logAchievementUnlock("clearing celebration", {
+      cancelOperation,
+      operationId: operationSequenceRef.current
+    });
+
+    if (cancelOperation) {
+      operationSequenceRef.current += 1;
+    }
+
+    setAchievementSnapshotBefore([]);
+    setNewlyUnlockedAchievements([]);
+    setIsCheckingAchievements(false);
+    setIsUnlockCelebrationVisible(false);
+    setActiveAchievementIndex(0);
+    setAchievementShareError(null);
+  }
+
+  function isCurrentOperation(operationId: number) {
+    return (
+      isMountedRef.current &&
+      isScreenFocusedRef.current &&
+      operationSequenceRef.current === operationId
+    );
+  }
+
+  async function checkForNewAchievements(
+    userId: string,
+    snapshotBefore: string[],
+    operationId: number
+  ) {
+    if (!isCurrentOperation(operationId)) {
+      return;
+    }
+
+    setIsCheckingAchievements(true);
+    let lastError: unknown = null;
+    const retryDelays = [0, 250, 500];
+
+    for (let attemptIndex = 0; attemptIndex < retryDelays.length; attemptIndex += 1) {
+      const delay = retryDelays[attemptIndex];
+
+      if (delay > 0) {
+        await wait(delay);
+      }
+
+      if (!isCurrentOperation(operationId)) {
+        logAchievementUnlock("post-save check cancelled", {
+          attempt: attemptIndex + 1,
+          operationId
+        });
+        return;
+      }
+
+      const afterResponse = await fetchUserAchievementIds(userId);
+
+      if (afterResponse.error || !afterResponse.data) {
+        lastError = afterResponse.error;
+        logAchievementUnlock("post-save achievement query failed", {
+          attempt: attemptIndex + 1,
+          operationId
+        });
+        continue;
+      }
+
+      const newAchievementIds = diffAchievementIds(
+        snapshotBefore,
+        afterResponse.data
+      );
+
+      logAchievementUnlock("post-save achievement snapshot", {
+        afterIds: afterResponse.data,
+        attempt: attemptIndex + 1,
+        difference: newAchievementIds,
+        operationId
+      });
+
+      if (newAchievementIds.length === 0) {
+        continue;
+      }
+
+      const unlockedResponse = await fetchUserAchievementsByIds(
+        userId,
+        newAchievementIds
+      );
+
+      if (!isCurrentOperation(operationId)) {
+        return;
+      }
+
+      if (unlockedResponse.error || !unlockedResponse.data) {
+        lastError = unlockedResponse.error;
+        logAchievementUnlock("new achievement detail query failed", {
+          achievementIds: newAchievementIds,
+          attempt: attemptIndex + 1,
+          operationId
+        });
+        continue;
+      }
+
+      logAchievementUnlock("new achievement details loaded", {
+        count: unlockedResponse.data.length,
+        operationId
+      });
+
+      if (unlockedResponse.data.length === 0) {
+        continue;
+      }
+
+      setNewlyUnlockedAchievements(unlockedResponse.data);
+      logAchievementUnlock("newlyUnlockedAchievements set", {
+        count: unlockedResponse.data.length,
+        operationId
+      });
+      setActiveAchievementIndex(0);
+      setAchievementShareError(null);
+      setIsUnlockCelebrationVisible(unlockedResponse.data.length > 0);
+      logAchievementUnlock("isUnlockCelebrationVisible set", {
+        operationId,
+        visible: unlockedResponse.data.length > 0
+      });
+      setIsCheckingAchievements(false);
+      return;
+    }
+
+    if (__DEV__ && lastError) {
+      console.warn(
+        "El avistamiento se guardó, pero no se pudieron consultar los logros.",
+        lastError
+      );
+    }
+
+    if (isCurrentOperation(operationId)) {
+      setAchievementSnapshotBefore([]);
+      setIsCheckingAchievements(false);
+    }
+  }
+
   function handleBack() {
     if (step === 2) {
       setErrorMessage(null);
@@ -278,6 +487,8 @@ export function RegisterScreen({ navigation, route }: Props) {
     }
 
     if (step === 3) {
+      resetAchievementUnlockState();
+
       if (savedEncounter) {
         setSelectedTaxon(savedEncounter.taxon);
         setLocationName(savedEncounter.locationName);
@@ -296,6 +507,7 @@ export function RegisterScreen({ navigation, route }: Props) {
     navigation.setParams({ taxonId: undefined });
     setOriginTaxonId(null);
     resetForm();
+    resetAchievementUnlockState();
     setErrorMessage(null);
     setSavedEncounter(null);
     setStep(1);
@@ -311,6 +523,8 @@ export function RegisterScreen({ navigation, route }: Props) {
     navigation.setParams({ taxonId: undefined });
     setOriginTaxonId(null);
     resetForm();
+    void searchTaxa("");
+    resetAchievementUnlockState();
     setErrorMessage(null);
     setSavedEncounter(null);
     setStep(1);
@@ -338,6 +552,7 @@ export function RegisterScreen({ navigation, route }: Props) {
     }
 
     const focusEncounterId = savedEncounter.encounterId;
+    resetAchievementUnlockState();
     navigation.setParams({ taxonId: undefined });
     setOriginTaxonId(null);
     resetForm();
@@ -446,6 +661,9 @@ export function RegisterScreen({ navigation, route }: Props) {
     }
 
     setIsSaving(true);
+    const operationId = operationSequenceRef.current + 1;
+    operationSequenceRef.current = operationId;
+    resetAchievementUnlockState(false);
 
     const {
       data: { user },
@@ -456,6 +674,30 @@ export function RegisterScreen({ navigation, route }: Props) {
       setErrorMessage(userError?.message ?? "No se encontró la sesión.");
       setIsSaving(false);
       return;
+    }
+
+    logAchievementUnlock("achievement operation started", {
+      operationId,
+      userId: user.id
+    });
+    setAchievementCollectorName(resolveCollectorName(user));
+
+    const achievementSnapshotResponse = await fetchUserAchievementIds(user.id);
+    const achievementSnapshot = achievementSnapshotResponse.data;
+
+    if (achievementSnapshotResponse.error || !achievementSnapshot) {
+      if (__DEV__) {
+        console.warn(
+          "No se pudo capturar el estado previo de logros.",
+          achievementSnapshotResponse.error
+        );
+      }
+    } else if (isCurrentOperation(operationId)) {
+      logAchievementUnlock("pre-save achievement snapshot", {
+        beforeIds: achievementSnapshot,
+        operationId
+      });
+      setAchievementSnapshotBefore(achievementSnapshot);
     }
 
     const trimmedLocationName = locationName.trim();
@@ -538,6 +780,12 @@ export function RegisterScreen({ navigation, route }: Props) {
       return;
     }
 
+    logAchievementUnlock("encounter save completed", {
+      encounterId: String(insertedEncounter.encounter_id),
+      operation: editingEncounterId ? "update" : "insert",
+      operationId
+    });
+
     const updatedCollections = await fetchUpdatedCollections(
       user.id,
       savedTaxon.taxon_id
@@ -555,7 +803,44 @@ export function RegisterScreen({ navigation, route }: Props) {
       taxon: savedTaxon
     });
     setStep(3);
+    logAchievementUnlock("confirmation step activated", {
+      encounterId: String(insertedEncounter.encounter_id),
+      operationId
+    });
     setIsSaving(false);
+
+    if (achievementSnapshot) {
+      void checkForNewAchievements(
+        user.id,
+        achievementSnapshot,
+        operationId
+      );
+    }
+  }
+
+  function handleContinueAfterUnlock() {
+    logAchievementUnlock("clearing celebration: continue");
+    setIsUnlockCelebrationVisible(false);
+    setNewlyUnlockedAchievements([]);
+    setAchievementSnapshotBefore([]);
+    setActiveAchievementIndex(0);
+    setAchievementShareError(null);
+  }
+
+  async function handleShareUnlockedAchievement() {
+    const achievement = newlyUnlockedAchievements[activeAchievementIndex];
+
+    if (!achievement) {
+      return;
+    }
+
+    setAchievementShareError(null);
+
+    try {
+      await Share.share({ message: achievement.shareText });
+    } catch {
+      setAchievementShareError("No se pudo compartir el logro.");
+    }
   }
 
   return (
@@ -615,7 +900,255 @@ export function RegisterScreen({ navigation, route }: Props) {
           </ScrollView>
         )}
       </KeyboardAvoidingView>
+      <AchievementUnlockCelebration
+        achievements={newlyUnlockedAchievements}
+        activeIndex={activeAchievementIndex}
+        collectorName={achievementCollectorName}
+        isChecking={isCheckingAchievements}
+        isVisible={isUnlockCelebrationVisible}
+        onActiveIndexChange={setActiveAchievementIndex}
+        onContinue={handleContinueAfterUnlock}
+        onShare={() => void handleShareUnlockedAchievement()}
+        reduceMotion={reduceMotion}
+        shareError={achievementShareError}
+      />
     </SafeAreaView>
+  );
+}
+
+function AchievementUnlockCelebration({
+  achievements,
+  activeIndex,
+  collectorName,
+  isChecking,
+  isVisible,
+  onActiveIndexChange,
+  onContinue,
+  onShare,
+  reduceMotion,
+  shareError
+}: {
+  achievements: RecentUserAchievement[];
+  activeIndex: number;
+  collectorName: string;
+  isChecking: boolean;
+  isVisible: boolean;
+  onActiveIndexChange: (index: number) => void;
+  onContinue: () => void;
+  onShare: () => void;
+  reduceMotion: boolean;
+  shareError: string | null;
+}) {
+  const { width: viewportWidth } = useWindowDimensions();
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const contentOpacity = useRef(new Animated.Value(0)).current;
+  const contentScale = useRef(new Animated.Value(0.96)).current;
+  const contentTranslateY = useRef(new Animated.Value(18)).current;
+  const cardWidth = Math.min(340, viewportWidth - 64);
+  const cardSideInset = Math.max((viewportWidth - cardWidth) / 2, 24);
+  const snapInterval = cardWidth + 12;
+  const activeAchievement = achievements[activeIndex];
+
+  useEffect(() => {
+    if (!isVisible) {
+      return;
+    }
+
+    backdropOpacity.setValue(reduceMotion ? 1 : 0);
+    contentOpacity.setValue(reduceMotion ? 1 : 0);
+    contentScale.setValue(reduceMotion ? 1 : 0.96);
+    contentTranslateY.setValue(reduceMotion ? 0 : 18);
+
+    if (reduceMotion) {
+      return;
+    }
+
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        duration: 280,
+        easing: Easing.out(Easing.quad),
+        toValue: 1,
+        useNativeDriver: true
+      }),
+      Animated.timing(contentOpacity, {
+        duration: 480,
+        easing: Easing.out(Easing.cubic),
+        toValue: 1,
+        useNativeDriver: true
+      }),
+      Animated.timing(contentScale, {
+        duration: 520,
+        easing: Easing.out(Easing.cubic),
+        toValue: 1,
+        useNativeDriver: true
+      }),
+      Animated.timing(contentTranslateY, {
+        duration: 520,
+        easing: Easing.out(Easing.cubic),
+        toValue: 0,
+        useNativeDriver: true
+      })
+    ]).start();
+  }, [
+    backdropOpacity,
+    contentOpacity,
+    contentScale,
+    contentTranslateY,
+    isVisible,
+    reduceMotion
+  ]);
+
+  useEffect(() => {
+    if (!isVisible || !activeAchievement) {
+      return;
+    }
+
+    logAchievementUnlock("unlock modal presented", {
+      achievementId: activeAchievement.achievementId,
+      count: achievements.length
+    });
+    AccessibilityInfo.announceForAccessibility(
+      `Logro desbloqueado: ${activeAchievement.title}`
+    );
+  }, [achievements.length, activeAchievement, isVisible]);
+
+  if (!activeAchievement) {
+    return null;
+  }
+
+  return (
+    <Modal
+      animationType="none"
+      onRequestClose={onContinue}
+      statusBarTranslucent
+      transparent
+      visible={isVisible}
+    >
+      <Animated.View
+        accessibilityState={{ busy: isChecking }}
+        accessibilityViewIsModal
+        style={[
+          styles.unlockBackdrop,
+          { opacity: backdropOpacity }
+        ]}
+      >
+        <SafeAreaView style={styles.unlockSafeArea}>
+          <Animated.View
+            style={[
+              styles.unlockContent,
+              {
+                opacity: contentOpacity,
+                transform: [
+                  { scale: contentScale },
+                  { translateY: contentTranslateY }
+                ]
+              }
+            ]}
+          >
+            <View style={styles.unlockHeading}>
+              <Text style={styles.unlockEyebrow}>Logro desbloqueado</Text>
+              <Text numberOfLines={2} style={styles.unlockTitle}>
+                {activeAchievement.title}
+              </Text>
+              {achievements.length > 1 ? (
+                <Text style={styles.unlockCount}>
+                  {activeIndex + 1} de {achievements.length}
+                </Text>
+              ) : null}
+            </View>
+
+            <ScrollView
+              contentContainerStyle={[
+                styles.unlockCarouselContent,
+                {
+                  paddingLeft: cardSideInset,
+                  paddingRight: cardSideInset + 24
+                }
+              ]}
+              decelerationRate="fast"
+              horizontal
+              onScroll={(event) => {
+                const nextIndex = Math.round(
+                  event.nativeEvent.contentOffset.x / snapInterval
+                );
+
+                onActiveIndexChange(
+                  Math.max(0, Math.min(nextIndex, achievements.length - 1))
+                );
+              }}
+              scrollEventThrottle={16}
+              showsHorizontalScrollIndicator={false}
+              snapToAlignment="start"
+              snapToInterval={snapInterval}
+              style={styles.unlockCarousel}
+            >
+              {achievements.map((achievement) => (
+                <View
+                  key={achievement.userAchievementId}
+                  style={{ width: cardWidth }}
+                >
+                  <AchievementCard
+                    achievement={achievement}
+                    collectorName={collectorName}
+                    mode="unlock"
+                  />
+                </View>
+              ))}
+            </ScrollView>
+
+            {achievements.length > 1 ? (
+              <View
+                accessibilityLabel={`Logro ${activeIndex + 1} de ${achievements.length}`}
+                style={styles.unlockPagination}
+              >
+                {achievements.map((achievement, index) => (
+                  <View
+                    key={achievement.userAchievementId}
+                    style={[
+                      styles.unlockPaginationSegment,
+                      index === activeIndex
+                        ? styles.unlockPaginationSegmentActive
+                        : undefined
+                    ]}
+                  />
+                ))}
+              </View>
+            ) : null}
+
+            {shareError ? (
+              <Text accessibilityRole="alert" style={styles.unlockShareError}>
+                {shareError}
+              </Text>
+            ) : null}
+
+            <View style={[styles.unlockActions, { width: cardWidth }]}>
+              <Pressable
+                accessibilityLabel={`Compartir logro ${activeAchievement.title}`}
+                accessibilityRole="button"
+                onPress={onShare}
+                style={({ pressed }) => [
+                  styles.unlockShareButton,
+                  pressed ? styles.pressed : undefined
+                ]}
+              >
+                <Text style={styles.unlockShareButtonText}>Compartir logro</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Continuar después del logro desbloqueado"
+                accessibilityRole="button"
+                onPress={onContinue}
+                style={({ pressed }) => [
+                  styles.unlockContinueButton,
+                  pressed ? styles.pressed : undefined
+                ]}
+              >
+                <Text style={styles.unlockContinueButtonText}>Continuar</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        </SafeAreaView>
+      </Animated.View>
+    </Modal>
   );
 }
 
@@ -982,6 +1515,48 @@ function filterTaxaBySingleCharacter(
       )
     );
   });
+}
+
+function resolveCollectorName(user: {
+  email?: string | null;
+  user_metadata?: Record<string, unknown>;
+}) {
+  const metadata = user.user_metadata ?? {};
+  const candidates = [
+    metadata.display_name,
+    metadata.full_name,
+    user.email?.split("@")[0],
+    "Seen"
+  ];
+
+  return (
+    candidates.find(
+      (candidate): candidate is string =>
+        typeof candidate === "string" && Boolean(candidate.trim())
+    )?.trim() ?? "Seen"
+  );
+}
+
+function wait(duration: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, duration);
+  });
+}
+
+function logAchievementUnlock(
+  event: string,
+  details?: Record<string, unknown>
+) {
+  if (!__DEV__) {
+    return;
+  }
+
+  if (details) {
+    console.log(`[Achievement unlock] ${event}`, details);
+    return;
+  }
+
+  console.log(`[Achievement unlock] ${event}`);
 }
 
 function SuccessStep({
@@ -1585,6 +2160,111 @@ const styles = StyleSheet.create({
   },
   successStep: {
     gap: 28
+  },
+  unlockActions: {
+    alignSelf: "center",
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 18
+  },
+  unlockBackdrop: {
+    backgroundColor: "rgba(20, 19, 17, 0.68)",
+    flex: 1
+  },
+  unlockCarousel: {
+    flexGrow: 0
+  },
+  unlockCarouselContent: {
+    gap: 12
+  },
+  unlockContent: {
+    flex: 1,
+    justifyContent: "center",
+    paddingVertical: 18
+  },
+  unlockContinueButton: {
+    alignItems: "center",
+    backgroundColor: "#1C1C1C",
+    borderRadius: 14,
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 52,
+    paddingHorizontal: 16
+  },
+  unlockContinueButtonText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700"
+  },
+  unlockCount: {
+    color: "rgba(255,255,255,0.72)",
+    fontSize: 12,
+    fontWeight: "600"
+  },
+  unlockEyebrow: {
+    color: "#BFD4C3",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+    textShadowColor: "rgba(0,0,0,0.28)",
+    textShadowOffset: { height: 1, width: 0 },
+    textShadowRadius: 3,
+    textTransform: "uppercase"
+  },
+  unlockHeading: {
+    alignItems: "center",
+    gap: 5,
+    marginBottom: 14,
+    paddingHorizontal: 24
+  },
+  unlockPagination: {
+    flexDirection: "row",
+    gap: 4,
+    marginHorizontal: 24,
+    paddingTop: 10
+  },
+  unlockPaginationSegment: {
+    backgroundColor: "rgba(255,255,255,0.48)",
+    borderRadius: 999,
+    flex: 1,
+    height: 3
+  },
+  unlockPaginationSegmentActive: {
+    backgroundColor: "#DDE8D8"
+  },
+  unlockSafeArea: {
+    flex: 1
+  },
+  unlockShareButton: {
+    alignItems: "center",
+    backgroundColor: "#F0ECE5",
+    borderRadius: 14,
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 52,
+    paddingHorizontal: 12
+  },
+  unlockShareButtonText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  unlockShareError: {
+    color: "#FFE3DD",
+    fontSize: 12,
+    marginHorizontal: 24,
+    paddingTop: 8,
+    textAlign: "center"
+  },
+  unlockTitle: {
+    color: "#FFFFFF",
+    fontSize: 23,
+    fontWeight: "700",
+    lineHeight: 28,
+    textAlign: "center",
+    textShadowColor: "rgba(0,0,0,0.42)",
+    textShadowOffset: { height: 1, width: 0 },
+    textShadowRadius: 5
   },
   taxonCard: {
     alignItems: "center",

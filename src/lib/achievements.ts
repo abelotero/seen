@@ -7,6 +7,7 @@ import {
 
 export type RecentUserAchievement = {
   userAchievementId: string;
+  achievementId: string;
   code: string;
   category: AchievementCategory;
   title: string;
@@ -20,6 +21,7 @@ export type RecentUserAchievement = {
   encounterId: string | number | null;
   taxonId: string | number | null;
   metadata: Record<string, unknown>;
+  collectionName: string | null;
   imageUrl: string | null;
   commonName: string | null;
   scientificName: string | null;
@@ -45,6 +47,7 @@ type TaxonRelation = {
 
 type UserAchievementQueryRow = {
   id: string;
+  achievement_id: string;
   earned_on: string;
   earned_at: string;
   encounter_id: string | number | null;
@@ -55,32 +58,20 @@ type UserAchievementQueryRow = {
 };
 
 export async function fetchUserAchievements(userId?: string) {
-  let authenticatedUserId = userId;
+  const userResponse = await resolveUserId(userId);
 
-  if (!authenticatedUserId) {
-    const {
-      data: { user },
-      error: userError
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return {
-        data: null,
-        error: userError ?? new Error("No se encontró la sesión.")
-      };
-    }
-
-    authenticatedUserId = user.id;
+  if (userResponse.error || !userResponse.userId) {
+    return { data: null, error: userResponse.error };
   }
 
   const { data, error } = await supabase
     .from("user_achievements")
     .select(
-      `id, earned_on, earned_at, encounter_id, taxon_id, metadata,
+      `id, achievement_id, earned_on, earned_at, encounter_id, taxon_id, metadata,
        achievements!inner(code, category, title, description, share_text, priority, card_variant, image_strategy),
        taxa(common_name, common_name_es, scientific_name, image_url)`
     )
-    .eq("user_id", authenticatedUserId);
+    .eq("user_id", userResponse.userId);
 
   if (error) {
     return { data: null, error };
@@ -92,6 +83,68 @@ export async function fetchUserAchievements(userId?: string) {
     .sort(compareRecentAchievements);
 
   return { data: achievements, error: null };
+}
+
+export async function fetchUserAchievementIds(userId?: string) {
+  const userResponse = await resolveUserId(userId);
+
+  if (userResponse.error || !userResponse.userId) {
+    return { data: null, error: userResponse.error };
+  }
+
+  const { data, error } = await supabase
+    .from("user_achievements")
+    .select("achievement_id")
+    .eq("user_id", userResponse.userId);
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  return {
+    data: (data ?? []).map((row) => String(row.achievement_id)),
+    error: null
+  };
+}
+
+export async function fetchUserAchievementsByIds(
+  userId: string,
+  achievementIds: string[]
+) {
+  const uniqueIds = Array.from(new Set(achievementIds));
+
+  if (uniqueIds.length === 0) {
+    return { data: [] as RecentUserAchievement[], error: null };
+  }
+
+  const { data, error } = await supabase
+    .from("user_achievements")
+    .select(
+      `id, achievement_id, earned_on, earned_at, encounter_id, taxon_id, metadata,
+       achievements!inner(code, category, title, description, share_text, priority, card_variant, image_strategy),
+       taxa(common_name, common_name_es, scientific_name, image_url)`
+    )
+    .eq("user_id", userId)
+    .in("achievement_id", uniqueIds);
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  const achievements = ((data ?? []) as UserAchievementQueryRow[])
+    .map(toRecentUserAchievement)
+    .filter((item): item is RecentUserAchievement => item !== null)
+    .sort(compareRecentAchievements);
+
+  return { data: achievements, error: null };
+}
+
+export function diffAchievementIds(before: string[], after: string[]) {
+  const previousIds = new Set(before);
+
+  return Array.from(new Set(after)).filter(
+    (achievementId) => !previousIds.has(achievementId)
+  );
 }
 
 export async function fetchMostRecentAchievement(userId?: string) {
@@ -115,6 +168,7 @@ function toRecentUserAchievement(
 
   return {
     userAchievementId: row.id,
+    achievementId: row.achievement_id,
     code: achievement.code,
     category: achievement.category,
     title: achievement.title,
@@ -128,10 +182,31 @@ function toRecentUserAchievement(
     encounterId: row.encounter_id,
     taxonId: row.taxon_id,
     metadata: row.metadata ?? {},
+    collectionName: getMetadataString(row.metadata, "collection_name"),
     imageUrl: taxon?.image_url ?? null,
     commonName: taxon?.common_name_es ?? taxon?.common_name ?? null,
     scientificName: taxon?.scientific_name ?? null
   };
+}
+
+async function resolveUserId(userId?: string) {
+  if (userId) {
+    return { userId, error: null };
+  }
+
+  const {
+    data: { user },
+    error
+  } = await supabase.auth.getUser();
+
+  if (error || !user) {
+    return {
+      userId: null,
+      error: error ?? new Error("No se encontró la sesión.")
+    };
+  }
+
+  return { userId: user.id, error: null };
 }
 
 function compareRecentAchievements(
@@ -174,4 +249,13 @@ function parseDate(value: string) {
 
 function getRelation<T>(relation: T | T[] | null) {
   return Array.isArray(relation) ? relation[0] ?? null : relation;
+}
+
+function getMetadataString(
+  metadata: Record<string, unknown> | null,
+  key: string
+) {
+  const value = metadata?.[key];
+
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
