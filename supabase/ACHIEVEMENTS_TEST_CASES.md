@@ -18,11 +18,25 @@ Apply `20260712_achievements_system.sql` in a non-production Supabase environmen
 12. **Stable unlock timestamp**: recalculation updates earned context but preserves the original `unlocked_at` for achievements that remain earned.
 13. **Backfill**: existing users receive the same result as a normal refresh using their full canonical encounter history.
 14. **RLS**: an authenticated user can read active catalog rows and only their own `user_achievements`; anon users cannot read either table, and clients cannot insert, update or delete achievement rows.
-15. **Future unmanaged achievement**: a `user_achievements` row whose catalog code is not one of the 14 managed codes survives `refresh_user_achievements`.
+15. **Future unmanaged achievement**: a `user_achievements` row whose catalog code is not one of the 15 managed codes survives `refresh_user_achievements`.
 16. **Orphan encounter owner**: an encounter whose `user_id` is absent from `auth.users` is ignored by the migration backfill.
 17. **Concurrent refreshes for one user**: two simultaneous encounter writes for the same user serialize on the transaction advisory lock before recalculation.
 18. **Concurrent refreshes for different users**: different UUIDs use different 64-bit lock keys in normal operation and do not block one another.
 19. **Missing creation timestamp**: when `created_at` is null, `earned_at` is midnight UTC on `date_seen`.
+
+## First completed collection
+
+20. **No completed collections**: a user whose seen taxa do not satisfy any collection does not receive `first_collection_completed`.
+21. **First completed collection**: when the user's encounters satisfy the configured slot total for one collection, the user receives exactly one `first_collection_completed`.
+22. **Decisive encounter**: `earned_on`, `earned_at`, `encounter_id` and `taxon_id` come from the encounter that first raises the collection to its required slot total.
+23. **Two completed collections**: when multiple collections are complete, metadata and earned context use the collection completed first by `date_seen`, `created_at`, `encounter_id`, then `collection_id`.
+24. **Delete decisive encounter**: deleting the decisive encounter relinks the achievement if a collection remains complete, or removes it if no collection remains complete.
+25. **Historical encounter**: inserting an older encounter can change which collection was completed first and updates earned context without changing `unlocked_at` while the achievement remains earned.
+26. **Alternative taxa in one slot**: multiple `collection_taxa` rows sharing a `slot_key` represent alternatives; the first encountered alternative completes the slot once.
+27. **Repeated taxon**: repeating a taxon after its slot was completed does not move the collection completion date.
+28. **One taxon in several slots**: if the catalog maps one taxon to several slot keys, its first encounter completes those slots together, matching the client collection logic.
+29. **Collection backfill**: users with an already completed collection receive `first_collection_completed` when `20260716_first_collection_achievement.sql` runs.
+30. **Multiple achievements in one encounter**: an encounter that completes a collection and crosses another milestone produces both candidates; the frontend displays them in one unlock carousel.
 
 ## Useful verification queries
 

@@ -6,7 +6,6 @@ import {
   AccessibilityInfo,
   ActivityIndicator,
   Image,
-  ImageBackground,
   Pressable,
   ScrollView,
   Share,
@@ -19,6 +18,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AchievementCard } from "../components/AchievementCard";
 import { DifficultyBadge } from "../components/DifficultyBadge";
 import { TaxonImage } from "../components/TaxonImage";
 import {
@@ -52,43 +52,6 @@ type RecentEncounter = EncounterWithTaxon;
 type ProfileIdentity = {
   createdAt: string | null;
   displayName: string;
-};
-
-type AchievementVisual = {
-  accent: string;
-  background: string;
-  overlay: string;
-};
-
-const achievementVisuals: Record<
-  RecentUserAchievement["cardVariant"],
-  AchievementVisual
-> = {
-  explorer: {
-    accent: "#C4D8CF",
-    background: "#163032",
-    overlay: "rgba(9, 29, 31, 0.64)"
-  },
-  origin: {
-    accent: "#D6E5CF",
-    background: "#17251C",
-    overlay: "rgba(11, 25, 16, 0.61)"
-  },
-  rare_wildlife: {
-    accent: "#E7D7A8",
-    background: "#262018",
-    overlay: "rgba(28, 20, 12, 0.65)"
-  },
-  score: {
-    accent: "#C8DFC9",
-    background: "#173426",
-    overlay: "rgba(10, 37, 25, 0.63)"
-  },
-  wildlife_milestone: {
-    accent: "#DFE1C6",
-    background: "#293126",
-    overlay: "rgba(21, 27, 17, 0.59)"
-  }
 };
 
 export function ProfileScreen({ navigation }: Props) {
@@ -519,8 +482,10 @@ export function ProfileScreen({ navigation }: Props) {
                       >
                         <AchievementCard
                           achievement={achievement}
-                          displayName={identity.displayName}
+                          collectorName={identity.displayName}
+                          mode="profile"
                           onShare={() => handleShareAchievement(achievement)}
+                          showShareAction
                         />
                       </View>
                     ))}
@@ -857,104 +822,6 @@ function SectionTitle({ children }: { children: string }) {
   );
 }
 
-function AchievementCard({
-  achievement,
-  displayName,
-  onShare
-}: {
-  achievement: RecentUserAchievement;
-  displayName: string;
-  onShare: () => void;
-}) {
-  const visual = achievementVisuals[achievement.cardVariant];
-  const content = (
-    <View style={styles.achievementContent}>
-      <View style={styles.achievementTopline}>
-        <Text style={[styles.achievementEyebrow, { color: visual.accent }]}>Logro</Text>
-        <View
-          style={[styles.achievementAccentLine, { backgroundColor: visual.accent }]}
-        />
-      </View>
-      <View style={styles.achievementCopy}>
-        {achievement.commonName ? (
-          <View style={styles.achievementTaxonBlock}>
-            <Text style={styles.achievementTaxonName}>
-              {achievement.commonName}
-            </Text>
-            {achievement.scientificName ? (
-              <Text style={styles.achievementScientificName}>
-                {achievement.scientificName}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
-        <Text adjustsFontSizeToFit numberOfLines={3} style={styles.achievementTitle}>
-          {achievement.title}
-        </Text>
-        <Text style={styles.achievementDescription}>
-          {achievement.description}
-        </Text>
-      </View>
-      <View style={styles.achievementFooter}>
-        <View>
-          <Text style={styles.achievementCollectorLabel}>Coleccionista</Text>
-          <Text style={styles.achievementCollector}>{displayName}</Text>
-          <Text style={styles.achievementDate}>
-            {formatProfileDate(achievement.earnedOn)}
-          </Text>
-        </View>
-        <Text style={styles.achievementSeal}>Seen</Text>
-      </View>
-    </View>
-  );
-
-  return (
-    <View>
-      <View style={styles.achievementFrame}>
-        {achievement.imageUrl ? (
-          <ImageBackground
-            imageStyle={styles.achievementImage}
-            resizeMode="cover"
-            source={{ uri: achievement.imageUrl }}
-            style={[
-              styles.achievementCard,
-              { backgroundColor: visual.background }
-            ]}
-          >
-            <View
-              style={[
-                styles.achievementOverlay,
-                { backgroundColor: visual.overlay }
-              ]}
-            />
-            {content}
-          </ImageBackground>
-        ) : (
-          <View
-            style={[
-              styles.achievementCard,
-              { backgroundColor: visual.background }
-            ]}
-          >
-            <View style={styles.achievementFallbackTexture} />
-            {content}
-          </View>
-        )}
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        onPress={onShare}
-        style={({ pressed }) => [
-          styles.shareAchievementButton,
-          pressed ? styles.pressed : undefined
-        ]}
-      >
-        <Text style={styles.shareAchievementText}>Compartir logro</Text>
-      </Pressable>
-    </View>
-  );
-}
-
 function resolveDisplayName({
   email,
   metadata,
@@ -1218,55 +1085,10 @@ function getProfileInitials(displayName: string | null | undefined) {
 }
 
 const styles = StyleSheet.create({
-  achievementAccentLine: {
-    borderRadius: 999,
-    height: 2,
-    opacity: 0.72,
-    width: 38
-  },
-  achievementCard: {
-    aspectRatio: 0.8,
-    borderRadius: 24,
-    justifyContent: "flex-end",
-    overflow: "hidden"
-  },
   achievementCarouselContent: {
     gap: 12,
     paddingBottom: 5,
     paddingRight: 24
-  },
-  achievementCollector: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "700",
-    lineHeight: 21
-  },
-  achievementCollectorLabel: {
-    color: "rgba(255,255,255,0.62)",
-    fontSize: 10,
-    fontWeight: "700",
-    lineHeight: 14,
-    textTransform: "uppercase"
-  },
-  achievementContent: {
-    flex: 1,
-    justifyContent: "space-between",
-    padding: 26
-  },
-  achievementCopy: {
-    gap: 11
-  },
-  achievementDate: {
-    color: "rgba(255,255,255,0.65)",
-    fontSize: 11,
-    lineHeight: 15,
-    marginTop: 3
-  },
-  achievementDescription: {
-    color: "rgba(255,255,255,0.78)",
-    fontSize: 14,
-    lineHeight: 20,
-    maxWidth: "90%"
   },
   achievementEmptyCard: {
     backgroundColor: "#F4F2ED",
@@ -1275,39 +1097,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 8,
     padding: 20
-  },
-  achievementEyebrow: {
-    fontSize: 11,
-    fontWeight: "800",
-    lineHeight: 15,
-    textTransform: "uppercase"
-  },
-  achievementFallbackTexture: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(255,255,255,0.025)",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 24,
-    borderWidth: 18
-  },
-  achievementFooter: {
-    alignItems: "flex-end",
-    flexDirection: "row",
-    justifyContent: "space-between"
-  },
-  achievementImage: {
-    borderRadius: 24
-  },
-  achievementFrame: {
-    backgroundColor: "#1D2921",
-    borderRadius: 24,
-    elevation: 3,
-    shadowColor: "#17150F",
-    shadowOffset: { height: 5, width: 0 },
-    shadowOpacity: 0.14,
-    shadowRadius: 12
-  },
-  achievementOverlay: {
-    ...StyleSheet.absoluteFillObject
   },
   achievementPagination: {
     flexDirection: "row",
@@ -1323,44 +1112,6 @@ const styles = StyleSheet.create({
   },
   achievementPaginationSegmentActive: {
     backgroundColor: "#4F6748"
-  },
-  achievementSeal: {
-    backgroundColor: "rgba(255,255,255,0.14)",
-    borderRadius: 16,
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "800",
-    overflow: "hidden",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    textTransform: "uppercase"
-  },
-  achievementTitle: {
-    color: "#FFFFFF",
-    fontSize: 32,
-    fontWeight: "700",
-    lineHeight: 36
-  },
-  achievementScientificName: {
-    color: "rgba(255,255,255,0.61)",
-    fontSize: 12,
-    fontStyle: "italic",
-    lineHeight: 16
-  },
-  achievementTaxonBlock: {
-    gap: 1,
-    marginBottom: 2
-  },
-  achievementTaxonName: {
-    color: "rgba(255,255,255,0.84)",
-    fontSize: 14,
-    fontWeight: "700",
-    lineHeight: 19
-  },
-  achievementTopline: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 10
   },
   avatarEditButton: {
     alignItems: "center",
@@ -1669,20 +1420,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     maxWidth: 330
-  },
-  shareAchievementButton: {
-    alignItems: "center",
-    backgroundColor: "#EEEAE4",
-    borderRadius: 14,
-    justifyContent: "center",
-    marginTop: 10,
-    minHeight: 48,
-    paddingHorizontal: 16
-  },
-  shareAchievementText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: "700"
   },
   taxonMetaRow: {
     alignItems: "center",
